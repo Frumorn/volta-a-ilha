@@ -26,6 +26,9 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 - Com ligação, os rivais inventados desaparecem: tabelas, parciais e rali usam só jogadores reais. Sem Internet, voltam para haver com quem competir.
 - O fantasma é o do recordista da etapa, o do próprio jogador ou nenhum (Definições, Fantasma). Só se guarda o percurso do recorde.
 - O histórico guarda todas as etapas acabadas de cada jogador, com carro, tempo e data. Só o próprio o vê.
+- Cada etapa faz-se nos dois sentidos. O inverso tem tempos, fantasma e recordes próprios (chave acabada em `-inv`).
+- Etapas dos jogadores: marcam-se no mapa a partida, a chegada e, se for preciso, pontos de passagem (12 no máximo). O jogo escolhe as estradas, de 500 m a 60 km. Ficam visíveis para todos e também se fazem nos dois sentidos, sem trânsito nem repetição.
+- Cada jogador cria até 20 etapas por dia e só apaga as suas; com a etapa vão os tempos dela. O administrador apaga qualquer uma: `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/etapas?id=ID"` (os `id` estão em `/api/etapas`).
 - O rali completo tem uma tabela própria. O servidor soma os 15 troços que viu acabar, pela ordem.
 - O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
 - Apagar os tempos de um nome: `npx wrangler secret put ADMIN_KEY` uma vez e depois `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/times?nome=Fulano"`.

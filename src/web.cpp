@@ -21,8 +21,8 @@ Bytes loadAsset(const std::string& n) { std::lock_guard<std::mutex> l(fm); auto 
 static void dropFiles() { std::lock_guard<std::mutex> l(fm); for (const char* n : {"data/island.z", "data/world.bin", "data/houses.bin", "data/detail.json", "data/far.bin", "data/joints.bin", "data/water.json", "data/stages.json", "data/buildings.json"}) { auto i = files.find(n); if (i != files.end()) { free(i->second.p); files.erase(i); } } }
 
 // ---------- texturas ----------
-EM_JS(int, webTexJs, (const char* n, int srgb), { const im = Module.images[UTF8ToString(n)]; if (!im) return 0; const g = GLctx; g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); g.pixelStorei(g.UNPACK_COLORSPACE_CONVERSION_WEBGL, g.NONE); g.texImage2D(g.TEXTURE_2D, 0, srgb ? g.SRGB8_ALPHA8 : g.RGBA8, g.RGBA, g.UNSIGNED_BYTE, im); return 1; });
-bool webTexture(const std::string& n, bool srgb) { return webTexJs(n.c_str(), srgb) != 0; }
+EM_JS(int, webTexJs, (const char* n, int srgb, const char* text), { const im = Module.images[UTF8ToString(n)] || Module.drawLabel(UTF8ToString(text)); if (!im) return 0; const g = GLctx; g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); g.pixelStorei(g.UNPACK_COLORSPACE_CONVERSION_WEBGL, g.NONE); g.texImage2D(g.TEXTURE_2D, 0, srgb ? g.SRGB8_ALPHA8 : g.RGBA8, g.RGBA, g.UNSIGNED_BYTE, im); return 1; });
+bool webTexture(const std::string& n, bool srgb) { std::string id = n; if (id.compare(0, 6, "label_") == 0) id[5] = ':'; return webTexJs(n.c_str(), srgb, engineLabel(id).c_str()) != 0; }
 Image decodeImage(const std::string& n) { rtFail("imagem", n.c_str()); }
 
 // ---------- eventos: guardam-se de qualquer thread e entregam-se no fim do quadro ----------

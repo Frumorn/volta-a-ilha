@@ -23,7 +23,7 @@ let rz; function resize() { clearTimeout(rz); const f = document.activeElement; 
 const str = (f, ...a) => { const p = a.map(x => M.stringToNewUTF8(x)); f(...p); p.forEach(x => M._free(x)) }
 const cmd = (c, ...a) => { if (M) str(M._webCmd, c, JSON.stringify(a)) }
 const A = {
-  cmd, begin(c) { sound(); cmd('netback', gapBehind(0)); cmd(c) }, resume() { U.close(); cmd('pause', false) }, controls: U.controls, volume(v) { M?._webVolume(v) }, insets: () => act, progress: () => Math.min(1, prog.net * .45 + prog.eng * .55), voice: l => voices(l)?.name || '',
+  cmd, begin(c, ...a) { sound(); cmd('netback', gapBehind(0)); cmd(c, ...a) }, resume() { U.close(); cmd('pause', false) }, controls: U.controls, volume(v) { M?._webVolume(v) }, insets: () => act, progress: () => Math.min(1, prog.net * .45 + prog.eng * .55), voice: l => voices(l)?.name || '',
   set(k, v) { S.set[k] = v; if (k === 'vol') A.volume(v); if (k === 'car') N.car = +v; cmd('set', k, v) }, driveTo(x, z) { S.mode = 'run'; cmd('hold', false); cmd('netback', gapBehind(1)); cmd('goto', x, z) }, snap(report) { shot = { report } },
   fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {}) }
 }
@@ -36,12 +36,12 @@ async function ghost(key) {
 /** Metros atras do ponto de partida, para dois jogadores nao nascerem no mesmo sitio. */
 const gapBehind = k => N.peers.size ? ([...N.peers.keys()].filter(i => i < N.id).length % 6 + k) * 9 : 0
 /** Com ligacao, o jogo mede-se contra jogadores reais; sem ela, contra os rivais inventados. */
-let realWas = ''; function real() { if (!M || !S.ready) return; const recs = {}; if (N.on) for (const k in U.recs) recs[k] = U.recs[k][1]; const s = JSON.stringify([N.on, recs]); if (s !== realWas) { realWas = s; cmd('real', N.on, recs) } }
-on('net', () => { if (N.on) U.loadRecs(); real(); if (S.mode === 'menu') U.refresh() }); on('recs', real)
+let realWas = ''; function real() { if (!M || !S.ready) return; const recs = {}; if (N.on) for (const L of [U.recs, U.ownRecs]) for (const k in L) recs[k] = L[k][1]; const s = JSON.stringify([N.on, recs]); if (s !== realWas) { realWas = s; cmd('real', N.on, recs) } }
+on('net', () => { if (N.on) { U.loadRecs(); U.loadOwn() } real(); if (S.mode === 'menu') U.refresh() }); on('recs', real)
 const onUi = {
-  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.ghost = ''; ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
+  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.course = d.course || 0; S.ghost = ''; ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
   ready() { S.ready = true; if (S.mode === 'boot') S.mode = 'menu'; emit('ready'); U.show(); U.loadRecs(true); real(); idle() }, error() { U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) },
-  load(d) { S.load = d; S.mode = 'load'; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else { S.mode = 'run'; S.free = d.free } U.show() },
+  route(d) { U.routed(d) }, load(d) { S.load = d; S.mode = 'load'; S.route = null; S.course = 0; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else { S.mode = 'run'; S.free = d.free } U.show() },
   pause(d) { if (d.on) { S.pause = d; S.mode = 'pause'; U.paused() } else if (S.mode === 'pause') { S.mode = 'run'; U.close() } U.show() },
   begin(d) { S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key) },
   finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = d.rally ? 'real' : S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail'; U.loadRecs(true); if (r?.better && r.mine.rank === 1 && d.g?.length > 9) sendGhost(d.key, d.g).catch(() => {}) }, () => { S.online = 'fail' }).then(U.paintOnline) },
@@ -50,10 +50,15 @@ const onUi = {
 }
 const names = new Map()
 const hooks = {
+  /** Letreiro com um texto que nao vem nos recursos (etapas ao contrario e dos jogadores). */
+  drawLabel(j) {
+    if (!j) return null; const [t, bg, fg, w, h] = JSON.parse(j), c = document.createElement('canvas'), x = c.getContext('2d'); c.height = 128; c.width = Math.max(64, Math.min(1024, Math.round(128 * w / h))); x.fillStyle = bg; x.fillRect(0, 0, c.width, 128); x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle'
+    let s = 92; do x.font = `700 ${s}px BC`; while (x.measureText(t).width > c.width - 24 && (s -= 4) > 16); x.fillText(t, c.width / 2, 68); return c
+  },
   onEvent(t, a, b, x, y) {
     if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) try { navigator.vibrate?.(Math.min(400, x)) } catch {} } else if (t === 4) saved(a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
   },
-  onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else label(a) }
+  onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else if (w === 3) { S.route = D.routePath(a); D.mini.k = ''; U.ui.map?.fix() } else label(a) }
 }
 /** Nome por cima de cada carro: numero, x, y (0 a 1) e distancia. */
 function label(a) {
@@ -72,7 +77,7 @@ function frame() {
   if (M._webFrame(gl.width, gl.height) < 0) return
   if (shot) { const s = shot; shot = null; photo(s) } if (!S.ready) { prog.eng = M._webProgress() / 100; U.tick(); return }
   const n = M._webHudN(), p = M._webHud() >> 2; if (n === 20 || (m === 'menu' && n === 3)) v.set(M.HEAPF32.subarray(p, p + 20))
-  if (m === 'menu' || m === 'load') U.tick(); else if (n === 20) { D.tickHud(); if (S.free) D.mini.tick(); const f = M._webFade(), o = +$('shade').style.opacity || 0; if (Math.abs(f - o) > .004) $('shade').style.opacity = o + (f - o) * .2 }
+  if (m === 'menu' || m === 'load') U.tick(); else if (n === 20) { D.tickHud(); if (S.free || S.course) D.mini.tick(); const f = M._webFade(), o = +$('shade').style.opacity || 0; if (Math.abs(f - o) > .004) $('shade').style.opacity = o + (f - o) * .2 }
   if (live && N.on && m !== 'replay') { const q = M._webMe() >> 2, me = M.HEAPF32.slice(q, q + 10); if (me[0]) send(me, m === 'run' && Math.abs(me[6]) > .3) }
 }
 

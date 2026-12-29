@@ -42,6 +42,7 @@ function drawHud(v, aim) {
     if (num(v[6])) say(sign(v[6]), l, t + 61 * u, 18, 'c7', v[6] > 0 ? C.bad : C.good); else if (v[5] > 0) say(`+${Math.round(v[5])} s`, l, t + 61 * u, 18, 'c7', C.bad)
     if (!cine) notes(); if (!cine && place) { say(place.a, l, t + 100 * u, 24, 'c8'); say(place.b, l, t + 118 * u, 14, 'b4') }
     if (!touch) strip(v)
+    if (S.course && !cine && num(v[16])) { c.save(); c.translate(l + 122 * u, t + 118 * u); c.rotate(aim); c.scale(1.7 * u, 1.7 * u); c.beginPath(); c.moveTo(0, -12); c.lineTo(8, 9); c.lineTo(0, 4); c.lineTo(-8, 9); c.closePath(); c.fillStyle = C.acc; c.fill(); c.strokeStyle = '#2f0815'; c.lineWidth = 1.4; c.stroke(); c.restore() }
   }
   if (msg) { let y = h * (cine ? .74 : .36); if (msg.a) say(msg.a, w / 2, y + 14 * u, 44, 'c8', C.paper, 'center'); else y -= 24 * u; if (msg.b) say(msg.b, w / 2, y + 40 * u, 18, 'c6', C.paper, 'center') }
 }
@@ -80,14 +81,17 @@ export const mini = {
     const v = S.hud, c = this.c; if (!c) return; const [x, z, th] = [v[10], v[11], v[12]], near = [...N.peers.values()].filter(here), k = `${Math.round(x)} ${Math.round(z)} ${th.toFixed(2)} ${near.map(p => Math.round(p.x) + '.' + Math.round(p.z))}`; if (k === this.k) return; this.k = k
     const h = 46 * S.u, s = h / 330; c.clearRect(0, 0, 2 * h, 2 * h); c.save(); c.beginPath(); c.arc(h, h, h - 1, 0, 7); c.clip(); c.fillStyle = '#2f0815cc'; c.fillRect(0, 0, 2 * h, 2 * h); c.save(); c.translate(h, h * 1.25); c.rotate(Math.PI + th); c.scale(s, s); c.translate(this.ox - x, this.oz - z); c.lineCap = 'round'
     for (let r = 9; r >= 0; r--) if (this.L[r]) { c.globalAlpha = r > 7 ? .5 : 1; c.strokeStyle = RC[r]; c.lineWidth = RW[r] * 5.1; c.stroke(this.L[r]) } c.globalAlpha = 1
+    if (S.route) { c.save(); c.translate(S.route.x - this.ox, S.route.z - this.oz); c.lineJoin = 'round'; c.strokeStyle = '#ff5a1e'; c.lineWidth = 26; c.stroke(S.route.p); c.restore() }
     const spot = (a, b, col, rad) => { const dx = a - x, dz = b - z, m = Math.min(1, 225 / Math.max(1, Math.hypot(dx, dz))); for (const [q, f] of [[rad * 1.4, '#fff'], [rad, col]]) { c.fillStyle = f; c.beginPath(); c.arc(x - this.ox + dx * m, z - this.oz + dz * m, q, 0, 7); c.fill() } }
-    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14])) spot(v[14], v[15], C.acc, 21); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
+    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14]) && !S.course) spot(v[14], v[15], C.acc, 21); if (S.route) spot(S.route.ex, S.route.ez, '#ffd21f', 21); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
   }
 }
+/** Linha do percurso, em metros da ilha. */
+export function routePath(a) { if (a.length < 4) return null; const p = new Path2D(); for (let i = 0; i < a.length; i += 2) p[i ? 'lineTo' : 'moveTo'](a[i] - a[0], a[i + 1] - a[1]); return { p, x: a[0], z: a[1], ex: a[a.length - 2], ez: a[a.length - 1] } }
 const img = {}; export function mapImages(man) { for (const k of ['sea', 'land']) { img[k] = new Image(); img[k].src = '/app/' + man[k] } }
 export class IslandMap {
-  constructor(cv, cmd, go) {
-    this.cv = cv; this.cmd = cmd; this.go = go; this.c = fit(cv, W, H); const v = S.hud; this.car = [v[10], v[11], v[12]]; this.x = v[10]; this.z = v[11]; this.s = W / 26e3; this.L = []; this.got = null; this.asked = 0; this.pts = new Map(); this.moved = 0
+  constructor(cv, cmd, go, edit) {
+    this.edit = edit; this.cv = cv; this.cmd = cmd; this.go = go; this.c = fit(cv, W, H); const v = S.hud; this.car = [v[10], v[11], v[12]]; this.x = edit ? 28672 : v[10]; this.z = edit ? -13000 : v[11]; this.s = edit ? 0 : W / 26e3; this.L = []; this.got = null; this.asked = 0; this.pts = new Map(); this.moved = 0
     this.places = [...(S.init.places || [])].sort((a, b) => a[3] - b[3]); cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); this.pts.set(e.pointerId, [e.clientX, e.clientY]); if (this.pts.size > 1) this.moved = 999; else this.moved = 0 }
     cv.onpointermove = e => { const p = this.pts.get(e.pointerId); if (!p) return; const old = [...this.pts.values()].map(q => [...q]); const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (this.pts.size > 1) { const n = [...this.pts.values()], d = q => Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]); this.zoom(d(n) / Math.max(1, d(old)), (n[0][0] + n[1][0]) / 2, (n[0][1] + n[1][1]) / 2) } else { this.moved += Math.abs(dx) + Math.abs(dy); if (this.moved > 8 * S.u) { this.x -= dx / this.s; this.z -= dy / this.s; this.fix() } } }
     cv.onpointerup = cv.onpointercancel = e => { const one = this.pts.size === 1; this.pts.delete(e.pointerId); if (one && e.type === 'pointerup' && this.moved <= 8 * S.u) this.go(this.x + (e.clientX - W / 2) / this.s, this.z + (e.clientY - H / 2) / this.s) }
@@ -109,7 +113,7 @@ export class IslandMap {
   draw() {
     const c = this.c, { x, z, s } = this, u = S.u, k = s / u, sx = a => (a - x) * s + W / 2, sz = a => (a - z) * s + H / 2; c.fillStyle = '#0d2a44'; c.fillRect(0, 0, W, H)
     for (const q of [img.sea, img.land]) if (q?.complete && q.naturalWidth) c.drawImage(q, sx(-8), sz(-27640), 57344 * s, 27648 * s)
-    const cells = S.goals.cells; if (cells) { c.fillStyle = '#ffc42e3d'; cells.forEach((n, i) => { if (n) for (let b = 0; b < 30; b++) if (n >> b & 1) { const q = i * 30 + b; c.fillRect(sx(q % 224 * 256), sz(-(q / 224 | 0) * 256 - 256), 256 * s + .5, 256 * s + .5) } }) }
+    const cells = S.goals.cells; if (cells && !this.edit) { c.fillStyle = '#ffc42e3d'; cells.forEach((n, i) => { if (n) for (let b = 0; b < 30; b++) if (n >> b & 1) { const q = i * 30 + b; c.fillRect(sx(q % 224 * 256), sz(-(q / 224 | 0) * 256 - 256), 256 * s + .5, 256 * s + .5) } }) }
     if (this.bx !== undefined) {
       c.save(); c.translate(sx(this.bx), sz(this.bz)); c.scale(s, s); c.lineCap = c.lineJoin = 'round'; if (k > .2 && this.homes) { c.globalAlpha = Math.min(1, (k - .2) / .1); c.fillStyle = '#e58a5e'; c.fill(this.homes); c.globalAlpha = 1 } let f = Math.max(0, Math.min(1, (k - .03) / .47)); f = f * f * (3 - 2 * f)
       for (let r = 9; r >= 0; r--) if (this.L[r]) { const lw = RW[r] * (.55 + f * 2.1) * u; if (r < 7) { c.strokeStyle = '#33081aaa'; c.lineWidth = (lw + 1.6 * u) / s; c.stroke(this.L[r]) } c.strokeStyle = RC[r]; c.lineWidth = lw / s; c.stroke(this.L[r]) } c.restore()
@@ -118,6 +122,8 @@ export class IslandMap {
     const label = (n, a, b, size, font, col = C.paper) => { c.font = FONT[font](size); c.strokeStyle = '#2f0815dd'; c.lineWidth = 4 * u; c.strokeText(n, a, b); c.fillStyle = col; c.fillText(n, a, b) }
     for (const [n, px, pz, w] of this.places) { if (w > mw || used.length > 60) break; const a = sx(px), b = sz(pz); if (a < 0 || a > W || b < 0 || b > H) continue; const size = (w <= 2 ? 21 : w <= 5 ? 17 : 15) * u, l = n.length * size * .23 + 6 * u; if (used.some(q => Math.abs(q[0] - a) < q[2] + l && Math.abs(q[1] - b) < q[3] + size * .6)) continue; used.push([a, b, l, size * .6]); label(n, a, b + size * .32, size, w <= 5 ? 'c8' : 'c6i') }
     const vr = (k < .05 ? 3 : 5.5) * u, dot = (a, b, r, col) => { c.fillStyle = '#fff'; c.beginPath(); c.arc(a, b, r * 1.35, 0, 7); c.fill(); c.fillStyle = col; c.beginPath(); c.arc(a, b, r, 0, 7); c.fill() }
+    if (S.route) { c.save(); c.translate(sx(S.route.x), sz(S.route.z)); c.scale(s, s); c.lineJoin = c.lineCap = 'round'; c.strokeStyle = '#33081a'; c.lineWidth = 8 * u / s; c.stroke(S.route.p); c.strokeStyle = '#ff5a1e'; c.lineWidth = 5 * u / s; c.stroke(S.route.p); c.restore() }
+    if (this.edit) { const P = this.edit(); P.forEach(([px, pz], i) => { const a = sx(px), b = sz(pz), last = i === P.length - 1 && i > 0; dot(a, b, (i && !last ? 5 : 9) * u, i === 0 ? '#39c46a' : last ? '#ffd21f' : C.acc); if (i === 0 || last) label(tr(i ? 'Finish' : 'Start'), a, b - 16 * u, 18 * u, 'c7') }); return }
     for (const [, px, pz, seen] of S.goals.views || []) dot(sx(px), sz(pz), vr, seen ? '#39c46a' : C.acc)
     for (const p of N.peers.values()) if (here(p)) { dot(sx(p.x), sz(p.z), 7 * u, BLUE); label(p.name, sx(p.x), sz(p.z) - 13 * u, 16 * u, 'c7', '#cfe8ff') }
     arrow(c, sx(this.car[0]), sz(this.car[1]), Math.PI - this.car[2], u)

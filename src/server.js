@@ -2,11 +2,15 @@
 import { DurableObject } from 'cloudflare:workers'
 import STAGES from './etapas.json'
 const MAX = 32, NEAR = 2000, GHOST = 80000, SAVE = 1e6, DAY = 864e5
+for (const k of Object.keys(STAGES)) STAGES[k + '-inv'] = STAGES[k] // cada etapa tambem ao contrario
+/** Etapas feitas por jogadores: c-<resumo>-c, com -inv no sentido contrario. */
+const OWN = /^c-[0-9a-f]{10}-c(-inv)?$/, isKey = k => typeof k === 'string' && (Object.hasOwn(STAGES, k) || OWN.test(k)), ownId = k => k.slice(0, 12)
 const TOKEN = /^s?[0-9a-f]{32}$/
 /** Ordem dos 15 trocos do rali, como em RALLY no jogo. */
 const RALLY = ['funchal', 'santo', 'palheiro', 'santo', 'palheiro', 'santana', 'ribeirofrio', 'santana', 'lagoa', 'pontadosol', 'pargo', 'lameiros', 'pontadosol', 'pargo', 'lameiros']
 const json = (o, status = 200) => Response.json(o, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
 const cleanName = s => String(s ?? '').normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Anónimo'
+const cleanStage = s => String(s ?? '').normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 28)
 const carId = s => String(s).replace(/[^a-z0-9]/g, '').slice(0, 12)
 const car = c => Math.max(0, Math.min(9, c | 0))
 
@@ -36,9 +40,14 @@ export default {
       if (req.method === 'GET' && u.pathname === '/api/times') { const key = u.searchParams.get('key'), r = key && TOKEN.test(who) ? await as(who, 'timesOf', key) : null; return json(r && !r.erro ? r : await board.times(key, '')) }
       if (req.method === 'POST' && u.pathname === '/api/history') { return out(await as(who || (await req.text()).slice(0, 40), 'history')) }
       if (u.pathname === '/api/ghost') { // percurso do recordista: comprimido no browser, aqui so se guarda
-        const key = u.searchParams.get('key') || ''; if (!(key in STAGES)) return json({ erro: 'etapa' }, 400)
+        const key = u.searchParams.get('key') || ''; if (!isKey(key)) return json({ erro: 'etapa' }, 400)
         if (req.method === 'GET') { const g = await board.ghost(key); return g ? new Response(g.data, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } }) : json({ erro: 'sem percurso' }, 404) }
         if (req.method === 'POST') { if (+(req.headers.get('content-length') || 1e9) > GHOST) return json({ erro: 'pedido' }, 400); const b = await req.arrayBuffer(); if (b.byteLength < 20 || b.byteLength > GHOST) return json({ erro: 'tamanho' }, 413); return out(await as(who, 'keepGhost', key, b)) }
+      }
+      if (u.pathname === '/api/etapas') {
+        if (req.method === 'GET') return out(TOKEN.test(who) ? await as(who, 'myStages') : await board.stages(''))
+        if (req.method === 'POST') { const text = await req.text(); if (text.length > 1000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar)) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
+        if (req.method === 'DELETE' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.wipeStage(u.searchParams.get('id') || ''))
       }
       if (req.method === 'POST' && (u.pathname === '/api/start' || u.pathname === '/api/finish')) {
         const text = await req.text(); if (text.length > 1000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) }
@@ -77,7 +86,7 @@ export class Room extends DurableObject {
     if (typeof raw !== 'string' || raw.length > 400) return ws.close(1009, 'mensagem'); let m; try { m = JSON.parse(raw) } catch { return } if (!Array.isArray(m)) return
     const a = ws.deserializeAttachment(); if (!a) return
     if (m[0] === 'n') { const p = this.pos.get(a.id), now = Date.now(); if (p && now - (p.named || 0) < 2000) return; a.name = cleanName(m[1]); ws.serializeAttachment(a); if (p) p.named = now; return this.all(ws, JSON.stringify(['n', a.id, a.name])) }
-    if (m[0] !== 's' || m.length !== 13 || typeof m[2] !== 'string' || (m[2] !== '-' && m[2] !== 'livre' && !(m[2] in STAGES))) return
+    if (m[0] !== 's' || m.length !== 13 || typeof m[2] !== 'string' || (m[2] !== '-' && m[2] !== 'livre' && !isKey(m[2]))) return
     for (let i = 0; i < 13; i++) if (i !== 0 && i !== 2 && !(typeof m[i] === 'number' && Math.abs(m[i]) < 1e12)) return
     const now = Date.now(), p = this.pos.get(a.id) || { n: 0, last: 0, budget: 30 }; p.budget = Math.min(30, p.budget + (now - p.last) / 1000 * 15) - 1; p.last = now; if (p.budget < 0) { this.pos.set(a.id, p); return }
     const moved = p.scope !== m[2]; p.scope = m[2]; p.x = m[4]; p.z = m[6]; p.n++; this.pos.set(a.id, p); m[3] = car(m[3]); if (m[3] !== a.car) { a.car = m[3]; ws.serializeAttachment(a) }
@@ -92,7 +101,7 @@ export class Room extends DurableObject {
 
 /** Tabela de tempos em SQLite. Um registo por jogador e etapa: o melhor. */
 export class Board extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.sql = ctx.storage.sql; this.hits = new Map(); this.sql.exec('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, uid TEXT, key TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS times(key TEXT, uid TEXT, name TEXT, car TEXT, t REAL, pen REAL, wx TEXT, at INTEGER, PRIMARY KEY(key, uid)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS ghosts(key TEXT PRIMARY KEY, uid TEXT, t REAL, data BLOB); CREATE TABLE IF NOT EXISTS rally(uid TEXT PRIMARY KEY, n INTEGER, t REAL, pen REAL, at INTEGER) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS best ON times(key, t); CREATE TABLE IF NOT EXISTS log(uid TEXT, at INTEGER, key TEXT, car TEXT, t REAL, rally INTEGER, PRIMARY KEY(uid, at)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS accounts(user TEXT PRIMARY KEY, shown TEXT, uid TEXT UNIQUE, name TEXT, salt TEXT, pass TEXT, code TEXT, at INTEGER); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS saves(uid TEXT PRIMARY KEY, rev INTEGER, data BLOB, at INTEGER); CREATE TABLE IF NOT EXISTS tries(k TEXT PRIMARY KEY, n INTEGER, till INTEGER) WITHOUT ROWID;')
+  constructor(ctx, env) { super(ctx, env); this.sql = ctx.storage.sql; this.hits = new Map(); this.sql.exec('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, uid TEXT, key TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS times(key TEXT, uid TEXT, name TEXT, car TEXT, t REAL, pen REAL, wx TEXT, at INTEGER, PRIMARY KEY(key, uid)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS ghosts(key TEXT PRIMARY KEY, uid TEXT, t REAL, data BLOB); CREATE TABLE IF NOT EXISTS rally(uid TEXT PRIMARY KEY, n INTEGER, t REAL, pen REAL, at INTEGER) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS best ON times(key, t); CREATE TABLE IF NOT EXISTS log(uid TEXT, at INTEGER, key TEXT, car TEXT, t REAL, rally INTEGER, PRIMARY KEY(uid, at)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS stages(id TEXT PRIMARY KEY, name TEXT, pts TEXT, len REAL, uid TEXT, by TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS accounts(user TEXT PRIMARY KEY, shown TEXT, uid TEXT UNIQUE, name TEXT, salt TEXT, pass TEXT, code TEXT, at INTEGER); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS saves(uid TEXT PRIMARY KEY, rev INTEGER, data BLOB, at INTEGER); CREATE TABLE IF NOT EXISTS tries(k TEXT PRIMARY KEY, n INTEGER, till INTEGER) WITHOUT ROWID;')
     // quem ja tinha tempos antes de haver historico entra com o melhor de cada etapa
     if (!ctx.storage.kv.get('historico')) { this.sql.exec("INSERT OR IGNORE INTO log SELECT uid, at, key, car, t, 0 FROM times WHERE key <> 'rally'"); ctx.storage.kv.put('historico', 1) }
   }
@@ -139,32 +148,51 @@ export class Board extends DurableObject {
   merge(from, to, name) {
     this.ctx.storage.transactionSync(() => {
       for (const r of this.sql.exec('SELECT * FROM times WHERE uid = ?', from).toArray()) { const old = this.mine(r.key, to); if (!old || r.t < old.t) this.sql.exec('INSERT OR REPLACE INTO times VALUES(?, ?, ?, ?, ?, ?, ?, ?)', r.key, to, name, r.car, r.t, r.pen, r.wx, r.at) }
-      this.sql.exec('DELETE FROM times WHERE uid = ?', from); this.sql.exec('UPDATE ghosts SET uid = ? WHERE uid = ?', to, from); this.sql.exec('UPDATE OR IGNORE log SET uid = ? WHERE uid = ?', to, from); this.sql.exec('DELETE FROM log WHERE uid = ?', from); this.sql.exec('DELETE FROM rally WHERE uid = ?', from)
+      this.sql.exec('DELETE FROM times WHERE uid = ?', from); this.sql.exec('UPDATE stages SET uid = ?, by = ? WHERE uid = ?', to, name, from); this.sql.exec('UPDATE ghosts SET uid = ? WHERE uid = ?', to, from); this.sql.exec('UPDATE OR IGNORE log SET uid = ? WHERE uid = ?', to, from); this.sql.exec('DELETE FROM log WHERE uid = ?', from); this.sql.exec('DELETE FROM rally WHERE uid = ?', from)
     })
   }
   load(uid) { const r = this.one('SELECT rev, data FROM saves WHERE uid = ?', uid); return r || { rev: 0, data: new ArrayBuffer(0) } }
   /** So grava por cima da versao que o browser conhecia; se outro computador gravou entretanto, ele junta as duas e repete. */
   store(uid, rev, data) { if (!this.one('SELECT 1 FROM accounts WHERE uid = ?', uid)) return { erro: 'sem conta' }; const now = this.one('SELECT rev FROM saves WHERE uid = ?', uid)?.rev || 0; if (now !== rev) return { velho: true, rev: now }; this.sql.exec('INSERT OR REPLACE INTO saves VALUES(?, ?, ?, ?)', uid, rev + 1, data, Date.now()); return { rev: rev + 1 } }
 
+  // ---------- etapas dos jogadores ----------
+  metres(key) { return Object.hasOwn(STAGES, key) ? STAGES[key] : OWN.test(key) ? this.one('SELECT len FROM stages WHERE id = ?', ownId(key))?.len || 0 : 0 }
+  stages(uid) {
+    const L = this.sql.exec('SELECT * FROM (SELECT * FROM stages ORDER BY at DESC LIMIT 100) UNION SELECT * FROM (SELECT * FROM stages WHERE uid = ? ORDER BY at DESC LIMIT 100)', uid).toArray().sort((a, b) => b.at - a.at)
+    return { list: L.map(s => ({ id: s.id, n: s.name, p: JSON.parse(s.pts), len: s.len, by: s.by, mine: s.uid === uid ? 1 : 0, best: ['-c', '-c-inv'].map(k => { const r = this.top(s.id + k, uid, 1)[0]; return r ? [r.name, r.t] : null }) })) }
+  }
+  myStages(uid) { return this.stages(uid) }
+  async makeStage(uid, b) {
+    const name = cleanStage(b.nome), p = b.p, len = +b.len; if (!name || !Array.isArray(p) || p.length < 2 || p.length > 12 || !p.every(q => Array.isArray(q) && q.length === 2 && q[0] >= 0 && q[0] <= 57344 && q[1] >= -27648 && q[1] <= 0)) return { erro: 'pedido' }
+    const P = p.map(q => [Math.round(q[0]), Math.round(q[1])]); let line = 0; for (let i = 1; i < P.length; i++) line += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (!(len >= 300 && len <= 80000 && len > line * .9)) return { erro: 'pedido' }
+    const pts = JSON.stringify(P), id = 'c-' + (await digest(pts)).slice(0, 10), old = this.one('SELECT id, name FROM stages WHERE id = ?', id); if (old) return { id, n: old.name, p: P, old: 1 }
+    if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages VALUES(?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, cleanName(b.autor), Date.now()); return { id, n: name, p: P }
+  }
+  /** So quem a fez, e so enquanto mais ninguem la tiver tempo. */
+  dropStage(uid, id) {
+    const s = this.one('SELECT uid FROM stages WHERE id = ?', id); if (!s || s.uid !== uid) return { erro: 'pedido' }; const K = [id + '-c', id + '-c-inv']; if (this.one('SELECT 1 FROM times WHERE key IN (?, ?) AND uid <> ? LIMIT 1', ...K, uid)) return { erro: 'usada' }; this.wipeStage(id); return { ok: true }
+  }
+  wipeStage(id) { const K = [id + '-c', id + '-c-inv']; for (const t of ['times', 'ghosts', 'runs']) this.sql.exec(`DELETE FROM ${t} WHERE key IN (?, ?)`, ...K); return { apagadas: this.sql.exec('DELETE FROM stages WHERE id = ?', id).rowsWritten } }
+
   // ---------- tempos ----------
   top(key, uid, n = 50) { return this.sql.exec('SELECT uid, name, car, t, wx, at FROM times WHERE key = ? ORDER BY t, at LIMIT ?', key, n).toArray().map(({ uid: id, ...r }) => ({ ...r, me: id === uid ? 1 : 0 })) }
   mine(key, uid) { const r = uid ? this.sql.exec('SELECT t, at FROM times WHERE key = ? AND uid = ?', key, uid).toArray()[0] : null; return r ? { t: r.t, rank: 1 + this.sql.exec('SELECT count(*) n FROM times WHERE key = ? AND (t < ? OR (t = ? AND at < ?))', key, r.t, r.t, r.at).one().n } : null }
-  times(key, uid) { if (key) return key in STAGES || key === 'rally' ? { top: this.top(key, uid), mine: this.mine(key, uid) } : { top: [], mine: null }; const o = {}; for (const k of [...Object.keys(STAGES), 'rally']) { const r = this.top(k, uid, 1)[0]; if (r) o[k] = [r.name, r.t] } return { best: o } }
+  times(key, uid) { if (key) return isKey(key) || key === 'rally' ? { top: this.top(key, uid), mine: this.mine(key, uid) } : { top: [], mine: null }; const o = {}; for (const k of [...Object.keys(STAGES), 'rally']) { const r = this.top(k, uid, 1)[0]; if (r) o[k] = [r.name, r.t] } return { best: o } }
   /** Tudo o que o jogador fez: as ultimas 100 etapas e o resumo por carro e etapa. */
   timesOf(uid, key) { return this.times(key, uid) }
-  history(uid) { return { last: this.sql.exec('SELECT key, car, t, rally, at FROM log WHERE uid = ? ORDER BY at DESC LIMIT 100', uid).toArray(), cars: this.sql.exec('SELECT car, key, count(*) n, min(t) t FROM log WHERE uid = ? GROUP BY car, key ORDER BY key, t', uid).toArray() } }
+  history(uid) { const names = {}; for (const r of this.sql.exec("SELECT DISTINCT key FROM log WHERE uid = ? AND key LIKE 'c-%'", uid).toArray()) { const s = this.one('SELECT name FROM stages WHERE id = ?', ownId(r.key)); if (s) names[ownId(r.key)] = s.name } return { names, last: this.sql.exec('SELECT key, car, t, rally, at FROM log WHERE uid = ? ORDER BY at DESC LIMIT 100', uid).toArray(), cars: this.sql.exec('SELECT car, key, count(*) n, min(t) t FROM log WHERE uid = ? GROUP BY car, key ORDER BY key, t', uid).toArray() } }
   first(key) { return this.sql.exec('SELECT uid, t FROM times WHERE key = ? ORDER BY t, at LIMIT 1', key).toArray()[0] }
   /** So o dono do recorde pode guardar o percurso dele, e so serve enquanto for recorde. */
   keepGhost(uid, key, data) { const f = this.first(key); if (!f || f.uid !== uid) return { ok: false }; this.sql.exec('INSERT OR REPLACE INTO ghosts VALUES(?, ?, ?, ?)', key, uid, f.t, data); return { ok: true } }
   ghost(key) { const f = this.first(key), g = f && this.sql.exec('SELECT * FROM ghosts WHERE key = ?', key).toArray()[0]; return g && g.uid === f.uid && g.t === f.t ? { data: g.data } : null }
   start(uid, key, ip) {
-    if (!(key in STAGES)) return { erro: 'etapa' }; const now = Date.now(), min = Math.floor(now / 60000), k = ip + ':' + min, n = (this.hits.get(k) || 0) + 1; if (this.hits.size > 5000) this.hits.clear(); this.hits.set(k, n); if (n > 40) return { erro: 'demasiados pedidos' }
+    if (!this.metres(key)) return { erro: 'etapa' }; const now = Date.now(), min = Math.floor(now / 60000), k = ip + ':' + min, n = (this.hits.get(k) || 0) + 1; if (this.hits.size > 5000) this.hits.clear(); this.hits.set(k, n); if (n > 40) return { erro: 'demasiados pedidos' }
     const id = crypto.randomUUID(); this.sql.exec('DELETE FROM runs WHERE uid = ?', uid); this.sql.exec('INSERT INTO runs VALUES(?, ?, ?, ?)', id, uid, key, now); return { run: id }
   }
   /** O tempo tem de caber no relogio do servidor desde a partida e no que a estrada permite. */
   finish(uid, b) {
     const r = this.sql.exec('SELECT * FROM runs WHERE id = ? AND uid = ?', String(b.run), uid).toArray()[0]; if (!r) return { erro: 'partida desconhecida' }; this.sql.exec('DELETE FROM runs WHERE id = ?', r.id)
-    const t = b.t, now = Date.now(), pen = Math.max(0, Math.min(600, +b.pen || 0)); if (typeof t !== 'number' || !(t > STAGES[r.key] / 42) || t > 7200 || t - pen > (now - r.at) / 1000 + 2) return { erro: 'tempo impossivel' }
+    const t = b.t, now = Date.now(), pen = Math.max(0, Math.min(600, +b.pen || 0)); if (typeof t !== 'number' || !(t > this.metres(r.key) / 42) || t > 7200 || t - pen > (now - r.at) / 1000 + 2) return { erro: 'tempo impossivel' }
     const name = cleanName(b.nome), better = this.put(r.key, uid, name, b, t, pen, now), n = b.rali | 0; let rally = null
     this.sql.exec('INSERT OR IGNORE INTO log VALUES(?, ?, ?, ?, ?, ?)', uid, now, r.key, carId(b.carro), Math.round(t * 1000) / 1000, n >= 1 && n <= 15 ? n : 0)
     // o rali soma os trocos que o servidor viu acabar, um a um e pela ordem; se faltar algum, nao conta

@@ -1,6 +1,6 @@
 // Menus e folhas. O estado vem todo do motor (S.state, S.result...), como na app.
 import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
-import { N, join, setRoom, roomLink, times, records, history, here } from './net.js'
+import { N, join, setRoom, roomLink, times, records, history, ownStages, makeStage, dropStage, here } from './net.js'
 import { C, register, login, finishLogin, logout, change } from './conta.js'
 import { profile, IslandMap, pad } from './draw.js'
 let A, man // acoes dadas pelo main.js
@@ -57,6 +57,35 @@ function players() {
     const r = row(btn('.go', tr('Copy link'), async () => { const u = roomLink(N.room); try { await navigator.clipboard.writeText(u); toast(tr('Link copied')) } catch { prompt(tr('Copy link'), u) } }), btn('.go.alt', tr(N.room ? 'Back to the open island' : 'Private room'), () => { setRoom(N.room ? '' : Math.random().toString(36).slice(2, 8)); setTimeout(players, 700) }), btn('.go.alt', tr('Close'), () => pop())); r.style.marginTop = '1.2rem'; b.append(r)
   })
 }
+// ---------- etapas dos jogadores ----------
+let ownL = [], ownAt = 0, draft = null; export const ownRecs = {}
+export function loadOwn(force) { if (!force && Date.now() - ownAt < 20000) return Promise.resolve(); ownAt = Date.now(); return ownStages().then(r => { ownL = r.list; for (const k in ownRecs) delete ownRecs[k]; for (const s of ownL) s.best.forEach((b, i) => { if (b) ownRecs[s.id + (i ? '-c-inv' : '-c')] = b }); emit('recs') }) }
+const ownKey = (s, inv) => s.id + (inv ? '-c-inv' : '-c')
+function own() {
+  open('own', 720, b => {
+    const list = h('div', '…'), g = btn('.go.alt', tr('Close'), pop); g.style.marginTop = '1rem'; b.append(title('Players\' stages'), para('Pick two points on the map and the game builds a stage on the roads between them. Everybody can drive it, both ways, with its own online times.'), btn('.go', tr('Create a stage'), () => editor(true)), list, g)
+    const paint = () => list.replaceChildren(...(ownL.length ? ownL.map(s => h('div.own', h('div', h('b.c7', s.n), h('small', `${(s.len / 1000).toFixed(1)} km, ${s.by}`), s.best[0] && h('small', `${tr('Record')}: ${time(s.best[0][1])} ${s.best[0][0]}`)), h('div.row', btn('.sm.on', tr('Drive'), () => run(s, false)), btn('.sm', tr('Reversed'), () => run(s, true)), btn('.sm', tr('Times'), () => online(ownKey(s, false))), s.mine && btn('.sm.fix', '×', () => ask('Delete this stage?', 'Your times on it are deleted too.', 'Delete', 'Keep it', () => dropStage(s.id).then(() => loadOwn(true)).then(own, e => { own(); toast(tr(e.message === 'usada' ? 'Other players already have times here, so it stays.' : 'Could not reach the server. Check your Internet connection.')) })), tr('Delete'))))) : [h('p', { style: 'margin:1rem 0' }, tr(N.on ? 'There are none yet. Make the first one.' : 'Times need an Internet connection.'))]))
+    paint(); loadOwn(true).then(paint, paint)
+  })
+}
+function run(s, inv) { close(); A.begin('course', { id: s.id, n: s.n, p: s.p }, inv) }
+/** Editor: cada toque no mapa prolonga o percurso ate ali. */
+function editor(fresh) {
+  close(); if (fresh || !draft) draft = { pts: [], len: 0, name: '' }; S.route = null; const cv = h('canvas'), info = h('span'), undo = btn('', tr('Undo'), () => { draft.pts.pop(); again() }), save = btn('', tr('Save'), name)
+  const tell = s => { info.textContent = s || (draft.pts.length === 0 ? tr(S.touch ? 'Tap the road where the stage starts.' : 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${(draft.len / 1000).toFixed(1)} km, ${tr('climbs %s m', Math.round(draft.up))}. ${tr('Choose another point to go on from there.')}`); undo.disabled = !draft.pts.length; save.disabled = draft.pts.length < 2 || !draft.len }
+  const again = bad => { if (draft.pts.length > 1) A.cmd('route', draft.pts); else { S.route = null; draft.len = 0; map?.fix() } tell(bad) }
+  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', tr('New stage')), info), h('div.bt', undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), save, btn('', tr('Close'), () => { closeMap(); draft = null; S.route = null; own() }))); root.append(e)
+  map = new IslandMap(cv, A.cmd, (x, z) => { if (draft.pts.length >= 12) return tell(tr('That is the limit of points. Save the stage or undo.')); draft.pts.push([x, z]); again() }, () => draft ? draft.pts : []); map.el = e; map.editing = { again, tell }; again()
+}
+export function routed(d) { // resposta do motor ao pedido de percurso
+  const m = map?.editing; if (!m || !draft) return; if (!d.ok) { draft.pts.pop(); draft.len = 0; return m.again(tr('There is no way to get there by road. Try another point.')) } if (d.len > 60000) { draft.pts.pop(); return m.again(tr('That is too long. The limit is 60 km.')) }
+  draft.len = d.len; draft.up = d.up; draft.pts = d.pts.map(p => p.map(Math.round)); m.tell(d.len < 500 ? tr('That is too short. The minimum is 500 m.') : ''); if (d.len < 500) map.el.querySelectorAll('.bt button')[3].disabled = true; map.fix()
+}
+function name() {
+  open('name', 440, b => { const i = h('input.field', { maxLength: 28, value: draft.name, placeholder: tr('For example, Camacha to Machico'), required: true }), e = h('p.err'), g = h('button.go', tr('Save'))
+    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); draft.name = i.value; if (!i.value.trim()) return; g.disabled = true; try { const r = await makeStage(i.value, draft.pts, draft.len); closeMap(); draft = null; S.route = null; await loadOwn(true).catch(() => {}); own(); toast(r.old ? tr('This stage already existed, with the name "%s".', r.n) : tr('Stage saved')) } catch (y) { g.disabled = false; e.textContent = tr(y.message === 'tentativas' ? 'You have made many stages today. Go on tomorrow.' : WHY.rede) } } }, title('Name of the stage'), i, e, g), h('div.lnks', btn('.lnk', tr('Go back'), pop))); i.focus() })
+}
+
 // ---------- conta ----------
 const WHY = { rede: 'Could not reach the server. Check your Internet connection.', credenciais: 'The details are not right.', ocupado: 'That user name is taken. Choose another.', tentativas: 'Too many attempts. Wait 15 minutes and try again.', sessao: 'Your session ended. Sign in again.', iguais: 'The two passwords are different.' }
 const why = e => tr(WHY[e.message] || 'Something went wrong. Try again.')
@@ -87,6 +116,7 @@ function past() {
   open('past', 760, b => {
     const d = h('div', '…'), g = btn('.go', tr('Close'), pop); g.style.marginTop = '1.2rem'; b.append(title('History'), d, g)
     history().then(r => {
+      S.ownNames = r.names
       if (!r.last.length) return d.replaceChildren(para('No finished stage yet. Each one you finish appears here with the car you used.'))
       const by = new Map(); for (const q of r.cars) (by.get(q.car) || by.set(q.car, []).get(q.car)).push(q); const runs = L => L.reduce((a, q) => a + q.n, 0), L = [...by].sort((a, c) => runs(c[1]) - runs(a[1]))
       const day = t => new Date(t).toLocaleString(lang(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -95,8 +125,8 @@ function past() {
   })
 }
 const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), f = h('form', { onsubmit(e) { e.preventDefault(); if (i.value.trim()) { join(i.value); pop(); close('players'); players(); who() } } }, title('Your name'), i, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
-const stageName = k => { if (k === 'rally') return tr('Full rally'); const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') : '' }
-const keyNow = () => { const s = S.state.sel; return s + (S.set.len === 'short' && s !== 'funchal' ? '-short' : '-full') }
+const stageName = k => { if (k === 'rally') return tr('Full rally'); const inv = k.endsWith('-inv') ? ', ' + tr('Reversed').toLowerCase() : ''; if (k.startsWith('c-')) return (S.ownNames?.[k.slice(0, 12)] || ownL.find(s => s.id === k.slice(0, 12))?.n || tr('A player\'s stage')) + inv; const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') + inv : '' }
+const keyNow = () => { const s = S.state.sel; return s + (S.set.len === 'short' && s !== 'funchal' ? '-short' : '-full') + (S.set.rev === '1' ? '-inv' : '') }
 function online(key = keyNow()) {
   open('board', 560, b => { b.append(title('Online times'), h('p', stageName(key))); const d = h('div', '…'), g = btn('.go', tr('Close'), pop); g.style.marginTop = '1.2rem'; b.append(d, g)
     times(key).then(r => d.replaceChildren(r.top.length ? board(r.top) : para('Nobody has a time here yet. Yours can be the first.'), r.mine && r.mine.rank > 50 ? h('p', { style: 'margin-top:.8rem' }, tr('Your best online time is still %s, in place %s.', time(r.mine.t), r.mine.rank)) : ''), () => d.replaceChildren(para('Times need an Internet connection.'))) })
@@ -107,7 +137,7 @@ function paintRec() { const e = $('.rec'); if (!e) return; const r = recs[S.set.
 export function result() {
   const d = S.result, r = d.rally; open('result', 860, b => {
     b.append(h('h2', d.title), h('p', d.sub), row(btn('.go', d.next, () => { close(); A.cmd('next') }), !r && btn('.go.alt', tr('Drive it again'), () => { close(); A.cmd('again') }), btn('.go.alt', tr(r && !d.done ? 'Leave, keep rally' : 'Main menu'), () => { close(); A.cmd('menu') })))
-    const w = btn('.sm', tr('Watch the replay'), () => { close(); A.cmd('replay', true) }); w.style.margin = '.8rem 0 0'; b.append(w); const onl = h('div', head(r ? 'Rally' : 'Online times'), r && d.real && h('div.big', h('div', tr('Your total'), h('b', time(d.total)))), h('div', { id: 'onl' })), best = h('div', h('h3', d.head2), table(d.rows2, d.abs2))
+    if (!d.course) { const w = btn('.sm', tr('Watch the replay'), () => { close(); A.cmd('replay', true) }); w.style.margin = '.8rem 0 0'; b.append(w) } const onl = h('div', head(r ? 'Rally' : 'Online times'), r && d.real && h('div.big', h('div', tr('Your total'), h('b', time(d.total)))), h('div', { id: 'onl' })), best = h('div', h('h3', d.head2), table(d.rows2, d.abs2))
     if (d.real) b.append(r ? onl : h('div.two', onl, best)); else b.append(h('div.two', h('div', head('Stage'), table(d.rows, false)), best))
   }, () => { close(); A.cmd('menu') }); paintOnline()
 }
@@ -153,8 +183,8 @@ function free(b, p, st) {
 function stage(b, p, st) {
   const { info, stages } = S.init, s = now(), short = S.set.len === 'short' && st.sel !== 'funchal', best = (st.best || []).find(q => q[0] === st.sel)?.[short ? 2 : 1]
   b.append(h('div.b6', tr('The nine real stages of Rally Vinho Madeira')), h('div.stages', stages.map(q => btn(q.id === st.sel ? '.on' : '', info[q.id].name, () => { st.sel = q.id; A.cmd('stage', q.id); refresh() }))))
-  const r = row(sel3('len', [['full', 'Full stage'], ['short', 'Best 3 km']]), sel3('wx', [['real', 'Rally day'], ['clear', 'Clear'], ['mist', 'Mist'], ['rain', 'Rain']]), !N.on && sel3('dif', [['0', 'Slow rivals'], ['1', 'Club rivals'], ['2', 'Fast locals']])); r.style.gap = '.4rem'
-  b.append(r, h('button.rec', { onclick: () => online(), type: 'button' }), h('p', { style: 'margin:.8rem 0 .6rem;line-height:1.3;font-size:1.4rem' }, st.txt || ''), h('div.nums', [['Length', s.km.toFixed(2) + ' km'], ['Highest', Math.round(s.hi) + ' m'], ['Climb', Math.round(s.up) + ' m'], ['Your best', best == null ? tr('None') : time(best)]].map(([k, v]) => h('div', tr(k), h('b', v)))), h('canvas.prof')); paintRec(); loadRecs()
+  const r = row(sel3('len', [['full', 'Full stage'], ['short', 'Best 3 km']]), sel3('rev', [['0', 'Normal way'], ['1', 'Reversed']]), sel3('wx', [['real', 'Rally day'], ['clear', 'Clear'], ['mist', 'Mist'], ['rain', 'Rain']]), !N.on && sel3('dif', [['0', 'Slow rivals'], ['1', 'Club rivals'], ['2', 'Fast locals']])); r.style.gap = '.4rem'
+  b.append(r, h('button.rec', { onclick: () => online(), type: 'button' }), h('button.rec.own_', { onclick: own, type: 'button' }, h('b', tr('Players\' stages'))), h('p', { style: 'margin:.8rem 0 .6rem;line-height:1.3;font-size:1.4rem' }, st.txt || ''), h('div.nums', [['Length', s.km.toFixed(2) + ' km'], ['Highest', Math.round(s.hi) + ' m'], ['Climb', Math.round(s.up) + ' m'], ['Your best', best == null ? tr('None') : time(best)]].map(([k, v]) => h('div', tr(k), h('b', v)))), h('canvas.prof')); paintRec(); loadRecs()
   p.append(btn('.go', tr('Drive this stage'), () => A.begin('go')))
 }
 function rally(b, p, st) {
@@ -195,16 +225,16 @@ export function show() {
   if (m === 'photo' || m === 'replay') root.append(h('div', { id: 'extra' }, m === 'photo' && h('span', tr(S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), m === 'photo' && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr('Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
 }
 export const leave = () => A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
-export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && S.free)); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
+export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && (S.free || S.course))); $('#mini')?.classList.toggle('low', !!S.course); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
 
 export function build() { // refaz tudo para o tamanho e a lingua atuais; as folhas fecham
-  if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)
+  const ed_ = !!map?.editing; if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)
   turnEl = h('div', { id: 'turn', onpointerdown(e) { this.setPointerCapture(e.pointerId) }, onpointermove(e) { if (e.buttons) A.cmd('turn', e.movementX / S.u) } }); tagEl = h('div.off', { id: 'tag' })
   const cars = h('div.cars', Array.from({ length: 10 }, (_, i) => { const b = btn('', '', () => { A.set('car', i); refresh() }); b.setAttribute('aria-label', 'Carro ' + (i + 1)); const e = h('i'); e.style.backgroundImage = `url(/app/${man.cars})`; b.append(e); return b }))
   menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
     h('div', h('div.ghead', h('div', h('span.c8', tr('Choose a car')), btn('', tr('Tune'), tune)), turnEl), cars, h('div.osm', tr('Map © OpenStreetMap contributors')))), tagEl)
   const keys = h('div', { id: 'keys' }, icon(D.flag, 'Goals', () => { A.cmd('hold', true); A.cmd('goals') }), icon(D.back, 'Back on the road', () => A.cmd('recover')), icon(D.cam, 'Change the camera', () => A.cmd('cam')), icon(D.map, 'Island map', openMap), icon(D.pause, 'Pause', () => A.cmd('pause', true))); keys.children[0].classList.add('fr'); keys.children[3].classList.add('fr')
-  root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); root.append(...keepS.map(o => o.s)); if (act?.matches?.('input') && root.contains(act)) act.focus(); sizes(cars); refresh(); show()
+  root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); root.append(...keepS.map(o => o.s)); if (act?.matches?.('input') && root.contains(act)) act.focus(); sizes(cars); refresh(); show(); if (ed_ && draft) editor()
 }
 function sizes(cars) {
   const w = innerWidth, H = innerHeight, u = S.u, i = A.insets(), px = k => k * u, sw = i.l + Math.min(px(420), Math.max(px(300), (w - i.l - i.r) * .45)); menu.querySelector('.side').style.width = sw + 'px'; menu.querySelector('.right').style.left = sw + 'px'

@@ -75,10 +75,11 @@ export async function sendGhost(key, g) {
   const b = await pipe(d.buffer, new CompressionStream('deflate')).arrayBuffer(); await fetch(`/api/ghost?key=${key}`, { method: 'POST', headers: { 'x-jogador': me() }, body: b })
 }
 export async function getGhost(key) {
-  const r = await fetch('/api/ghost?key=' + key); if (!r.ok) return null; const R = r.body.pipeThrough(new DecompressionStream('deflate')).getReader(), L = []; let size = 0
+  const r = await fetch('/api/ghost?key=' + encodeURIComponent(key)); if (!r.ok) return null; const R = r.body.pipeThrough(new DecompressionStream('deflate')).getReader(), L = []; let size = 0
   for (;;) { const { done, value } = await R.read(); if (done) break; size += value.length; if (size > 40000) { R.cancel(); return null } L.push(value) }
   if (size < 32 || size % 8) return null; const d = new DataView(await new Blob(L).arrayBuffer()), n = (size - 16) / 2 + 4, g = []; for (let i = 0; i < n; i++) g.push(i < 4 ? d.getInt32(i * 4, true) : g[i - 4] + d.getInt16(16 + (i - 4) * 2, true)); return g
 }
 export const times = key => api('times?key=' + encodeURIComponent(key))
 export const history = () => api('history', {})
+export const ownStages = () => api('etapas'), makeStage = (nome, p, len) => api('etapas', { nome, p, len, autor: N.name }), dropStage = id => api('etapas', { apagar: id })
 export const records = () => api('times')
