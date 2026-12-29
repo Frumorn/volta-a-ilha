@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "volta-a-ilha-online",
+  "name": "volta-a-ilha",
   "main": "src/server.js",
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
