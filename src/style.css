@@ -58,3 +58,5 @@ button,input,select{font:inherit;color:inherit;border:0;border-radius:0;backgrou
 @media (orientation:portrait) and (pointer:coarse){#turnit{display:grid}}
 @media (max-aspect-ratio:13/10){#load .txt{bottom:auto;top:56%}}
 .right>div:last-child{width:100%;max-width:80rem;align-self:flex-end}
+.car{display:block;height:2.6rem;background-size:auto 100%;background-repeat:no-repeat}.cp{width:6rem;padding:0 .6rem}.used{display:flex;align-items:flex-start;gap:1.2rem;margin-bottom:1rem}.used>.car{height:4.4rem;flex:none}.used>div{flex:1}
+td.x.x:not(:only-child){text-align:left;font:inherit;width:auto}td.x.cp:not(:only-child){width:6rem}td.x.x+td.x:not(.cp){white-space:nowrap}

@@ -1,7 +1,7 @@
 // Arranque, ciclo principal, comandos e som.
 import man from '../build/manifest.json'
 import { S, on, emit, tr, lang } from './state.js'
-import { N, store, join, poses, send, scope, startRun, finishRun, here } from './net.js'
+import { N, store, join, poses, send, scope, startRun, finishRun, sendGhost, getGhost, times, here } from './net.js'
 import * as D from './draw.js'
 import * as U from './ui.js'
 const $ = id => document.getElementById(id), gl = $('gl'), pad = D.pad
@@ -26,15 +26,23 @@ const A = {
   fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {}) }
 }
 let shot = null
+/** Vai buscar o percurso do recordista enquanto a etapa carrega. */
+async function ghost(key) {
+  if (!N.on || S.set.gho === 'off' || S.set.gho === 'own') return
+  try { const [g, t] = await Promise.all([getGhost(key), times(key)]), f = t.top[0]; if (!g || !f || S.stageHud.key !== key || S.set.gho === 'off' || S.set.gho === 'own') return; cmd('ghost', { key, g, car: f.car, n: f.name }); S.ghost = f.name } catch {}
+}
 /** Metros atras do ponto de partida, para dois jogadores nao nascerem no mesmo sitio. */
 const gapBehind = k => N.peers.size ? ([...N.peers.keys()].filter(i => i < N.id).length % 6 + k) * 9 : 0
+/** Com ligacao, o jogo mede-se contra jogadores reais; sem ela, contra os rivais inventados. */
+let realWas = ''; function real() { if (!M || !S.ready) return; const recs = {}; if (N.on) for (const k in U.recs) recs[k] = U.recs[k][1]; const s = JSON.stringify([N.on, recs]); if (s !== realWas) { realWas = s; cmd('real', N.on, recs) } }
+on('net', () => { if (N.on) U.loadRecs(); real(); if (S.mode === 'menu') U.refresh() }); on('recs', real)
 const onUi = {
-  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
-  ready() { S.ready = true; if (S.mode === 'boot') S.mode = 'menu'; emit('ready'); U.show(); idle() }, error() { U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) },
+  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.ghost = ''; ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
+  ready() { S.ready = true; if (S.mode === 'boot') S.mode = 'menu'; emit('ready'); U.show(); U.loadRecs(true); real(); idle() }, error() { U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) },
   load(d) { S.load = d; S.mode = 'load'; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else { S.mode = 'run'; S.free = d.free } U.show() },
   pause(d) { if (d.on) { S.pause = d; S.mode = 'pause'; U.paused() } else if (S.mode === 'pause') { S.mode = 'run'; U.close() } U.show() },
   begin(d) { S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key) },
-  finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail' }, () => { S.online = 'fail' }).then(U.paintOnline) },
+  finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = d.rally ? 'real' : S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail'; U.loadRecs(true); if (r?.better && r.mine.rank === 1 && d.g?.length > 9) sendGhost(d.key, d.g).catch(() => {}) }, () => { S.online = 'fail' }).then(U.paintOnline) },
   result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
   flash(d) { let b = d.b || ''; if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
 }

@@ -67,7 +67,19 @@ let ticket = null
 export function startRun(key) { ticket = { key, p: api('start', { uid, key }).catch(() => null) } }
 export async function finishRun(f, wx) {
   const k = ticket; ticket = null; if (!k || k.key !== f.key) return null; const t = await k.p; if (!t) throw new Error('rede')
-  return api('finish', { uid, run: t.run, nome: N.name, carro: f.car, t: f.t, pen: f.pen, wx })
+  return api('finish', { uid, run: t.run, nome: N.name, carro: f.car, t: f.t, pen: f.pen, wx, rali: f.rally || 0 })
+}
+// percurso do recordista: diferencas de 16 bits, comprimidas (1 a 20 KB por etapa)
+const pipe = (b, s) => new Response(new Blob([b]).stream().pipeThrough(s))
+export async function sendGhost(key, g) {
+  const n = g.length, d = new DataView(new ArrayBuffer(16 + (n - 4) * 2)); for (let i = 0; i < n; i++) if (i < 4) d.setInt32(i * 4, g[i], true); else { const v = g[i] - g[i - 4]; if (v < -32768 || v > 32767) return; d.setInt16(16 + (i - 4) * 2, v, true) }
+  const b = await pipe(d.buffer, new CompressionStream('deflate')).arrayBuffer(); await fetch(`/api/ghost?key=${key}&uid=${uid}`, { method: 'POST', body: b })
+}
+export async function getGhost(key) {
+  const r = await fetch('/api/ghost?key=' + key); if (!r.ok) return null; const R = r.body.pipeThrough(new DecompressionStream('deflate')).getReader(), L = []; let size = 0
+  for (;;) { const { done, value } = await R.read(); if (done) break; size += value.length; if (size > 40000) { R.cancel(); return null } L.push(value) }
+  if (size < 32 || size % 8) return null; const d = new DataView(await new Blob(L).arrayBuffer()), n = (size - 16) / 2 + 4, g = []; for (let i = 0; i < n; i++) g.push(i < 4 ? d.getInt32(i * 4, true) : g[i - 4] + d.getInt16(16 + (i - 4) * 2, true)); return g
 }
 export const times = key => api('times?key=' + encodeURIComponent(key) + '&uid=' + uid)
+export const history = async () => { const r = await fetch('/api/history', { method: 'POST', body: uid }); if (!r.ok) throw new Error(r.status); return r.json() }
 export const records = () => api('times')

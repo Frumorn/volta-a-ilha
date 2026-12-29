@@ -21,6 +21,10 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 - Ilha aberta: até 32 jogadores por sala; quando enche, abre-se outra. Sala privada: `/?sala=nome`.
 - Os carros dos outros não batem no teu.
 - Os tempos ficam numa base SQLite do Durable Object `Board`: um registo por jogador e etapa, o melhor. O jogador é reconhecido por um código guardado no browser dele; o nome é livre e pode repetir-se.
+- Com ligação, os rivais inventados desaparecem: tabelas, parciais e rali usam só jogadores reais. Sem Internet, voltam para haver com quem competir.
+- O fantasma é o do recordista da etapa, o do próprio jogador ou nenhum (Definições, Fantasma). Só se guarda o percurso do recorde.
+- O histórico guarda todas as etapas acabadas de cada jogador, com carro, tempo e data. Só o próprio o vê.
+- O rali completo tem uma tabela própria. O servidor soma os 15 troços que viu acabar, pela ordem.
 - O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
 - Apagar os tempos de um nome: `npx wrangler secret put ADMIN_KEY` uma vez e depois `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/times?nome=Fulano"`.
 

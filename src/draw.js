@@ -38,7 +38,7 @@ function drawHud(v, aim) {
     }
   } else {
     say(S.stageHud.t || '', l, t + 11 * u, 13, 'b4'); say(time(v[4]), l, t + 41 * u, 32, 'c7')
-    if (num(v[18]) && !cine) say(tr('Ghost') + ' ' + sign(v[18]), l + 96 * u, t + 40 * u, 17, 'c7', v[18] > 0 ? C.bad : C.good)
+    if (num(v[18]) && !cine) say((S.ghost || tr('Ghost')) + ' ' + sign(v[18]), l + 96 * u, t + 40 * u, 17, 'c7', v[18] > 0 ? C.bad : C.good)
     if (num(v[6])) say(sign(v[6]), l, t + 61 * u, 18, 'c7', v[6] > 0 ? C.bad : C.good); else if (v[5] > 0) say(`+${Math.round(v[5])} s`, l, t + 61 * u, 18, 'c7', C.bad)
     if (!cine) notes(); if (!cine && place) { say(place.a, l, t + 100 * u, 24, 'c8'); say(place.b, l, t + 118 * u, 14, 'b4') }
     if (!touch) strip(v)

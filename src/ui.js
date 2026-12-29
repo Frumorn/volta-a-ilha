@@ -1,6 +1,6 @@
 // Menus e folhas. O estado vem todo do motor (S.state, S.result...), como na app.
-import { S, on, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
-import { N, join, setRoom, roomLink, times, records, here } from './net.js'
+import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
+import { N, join, setRoom, roomLink, times, records, history, here } from './net.js'
 import { profile, IslandMap, pad } from './draw.js'
 let A, man // acoes dadas pelo main.js
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -9,7 +9,7 @@ export function h(tag, p, ...kids) { const [t, ...cl] = tag.split('.'), e = docu
 const btn = (cl, label, f, title) => h('button' + cl, { onclick: f, title: title || '', type: 'button' }, label)
 const svg = d => { const s = h('span'); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return s.firstChild }
 const icon = (d, label, f) => { const b = h('button.icon', { onclick: f, title: tr(label), type: 'button' }, svg(d)); b.setAttribute('aria-label', tr(label)); return b }
-const D = { set: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.6v4.8M8 14.6v4.8', flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6', info: 'M12 10.5V18M12 6v.6', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', map: 'M9 4 4 6.5V20l5-2.5 6 2.5 5-2.5V4l-5 2.5zM9 4v13.5M15 6.5V20', back: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5M7 2.5v4.2h4.2', cam: 'M4 8h4l1.6-2.5h4.8L16 8h4v11H4zM12 16.2a3 3 0 1 0 0-6 3 3 0 0 0 0 6', pause: 'M8 5v14M16 5v14' }
+const D = { set: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.6v4.8M8 14.6v4.8', flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6', info: 'M12 10.5V18M12 6v.6', hist: 'M12 7v5l3.5 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', map: 'M9 4 4 6.5V20l5-2.5 6 2.5 5-2.5V4l-5 2.5zM9 4v13.5M15 6.5V20', back: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5M7 2.5v4.2h4.2', cam: 'M4 8h4l1.6-2.5h4.8L16 8h4v11H4zM12 16.2a3 3 0 1 0 0-6 3 3 0 0 0 0 6', pause: 'M8 5v14M16 5v14' }
 const root = document.getElementById('ui'), $ = s => root.querySelector(s)
 let menu, load, map = null, turnEl, tagEl, bars = [0, 0, 1, 1]; export const ui = { get map() { return map }, get top() { return stack.at(-1)?.kind } }
 
@@ -38,7 +38,7 @@ function options(b) {
   const choice = (l, k, o) => { const now = () => Math.max(0, o.findIndex(q => q[0] === String(S.set[k]))), s = btn('.sel', tr(o[now()][1]), () => pick(l, o.map(q => q[1]), now(), i => { A.set(k, o[i][0]); s.textContent = tr(o[i][1]); A.controls() })); line(l, s) }
   line('Sound', h('input', { type: 'range', max: 20, value: Math.round((S.set.vol ?? .8) * 20), oninput() { A.volume(this.value / 20) }, onchange() { A.set('vol', this.value / 20) } }))
   { const o = [['auto', 'Phone language'], ['pt', 'Português'], ['en', 'English']], now = o.findIndex(q => q[0] === langChoice()); line('Language', btn('.sel', tr(o[now][1]), () => pick('Language', o.map(q => q[1]), now, i => { setLang(o[i][0]); document.documentElement.lang = lang(); A.cmd('ui', lang()); const m = S.mode; build(); if (m === 'pause') paused(); else settings() }))) }
-  choice('Co-driver', 'lang', [['pt', 'Português'], ['en', 'English'], ['off', 'Silent']]); choice('Driving help', 'help', [['on', 'On'], ['off', 'Off']]); choice('Traffic', 'traf', [['off', 'None on the road'], ['few', 'Some'], ['many', 'A lot']]); choice('Ghost', 'gho', [['on', 'On'], ['off', 'Off']]); choice('Graphics', 'q', [['auto', 'Automatic'], ['low', 'Low'], ['mid', 'Medium'], ['high', 'High']])
+  choice('Co-driver', 'lang', [['pt', 'Português'], ['en', 'English'], ['off', 'Silent']]); choice('Driving help', 'help', [['on', 'On'], ['off', 'Off']]); choice('Traffic', 'traf', [['off', 'None on the road'], ['few', 'Some'], ['many', 'A lot']]); choice('Ghost', 'gho', [['on', 'Stage record'], ['own', 'My best'], ['off', 'Off']]); choice('Graphics', 'q', [['auto', 'Automatic'], ['low', 'Low'], ['mid', 'Medium'], ['high', 'High']])
   if (S.touch) { choice('Steering', 'st', [['pad', 'Slide the left thumb'], ['two', 'Two buttons']]); choice('Gas', 'gas', [['ped', 'Pedal'], ['auto', 'Automatic']]) }
   b.append(g); const v = S.set.lang === 'off' ? '' : A.voice(S.set.lang), p = h('p', { style: 'margin:.8rem 0 0' }, S.set.lang === 'off' ? tr('The co-driver is silent.') : v ? tr('Voice: %s.', v) : tr('This browser has no voice for the co-driver. The notes still show on the screen.')); b.append(p)
   if (!S.touch) b.append(head('Keys'), para('Arrows or WASD drive, space is the handbrake, C changes the camera, R puts you back on the road, B looks back, Tab opens the map, M mutes and Esc pauses. Gamepads work too.'))
@@ -46,7 +46,7 @@ function options(b) {
 const about = () => open('about', 760, b => { const d = h('p'); d.innerHTML = 'Roads, buildings and names: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL, with tiles by the portugal-1to1-open project. Terrain: Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under Copernicus by the EU and ESA. Land cover: DGT COS 2025, CC BY 4.0. Tree cover: Esri and Impact Observatory 10 m land cover, CC BY 4.0. Stages: the route of Rally Vinho Madeira 2026. Letters: Barlow, SIL Open Font License 1.1.'; b.append(h('h2', 'Volta à Ilha'), para(ABOUT), head('Data'), d, btn('.go', tr('Close'), pop)) })
 
 // ---------- online ----------
-const wrap = rows => h('table', h('tbody', rows)), board = (L, n = 50) => wrap(L.slice(0, n).map((q, i) => h('tr' + (q.me ? '.me' : ''), h('td', i + 1), h('td.x', q.name), h('td', time(q.t)))))
+const wrap = rows => h('table', h('tbody', rows)), board = (L, n = 50) => wrap(L.slice(0, n).map((q, i) => h('tr' + (q.me ? '.me' : ''), h('td', i + 1), h('td.x', q.name), h('td.x.cp', carPic(q.car)), h('td', time(q.t)))))
 function players() {
   open('players', 620, b => {
     b.append(title('Players')); const st = !N.on ? tr('Times need an Internet connection.') : N.room ? tr('You are in the private room "%s". Only people with the link get in.', N.room) : tr('You are on the open island. Everybody meets here.'); b.append(h('p', st))
@@ -56,25 +56,40 @@ function players() {
     const r = row(btn('.go', tr('Copy link'), async () => { const u = roomLink(N.room); try { await navigator.clipboard.writeText(u); toast(tr('Link copied')) } catch { prompt(tr('Copy link'), u) } }), btn('.go.alt', tr(N.room ? 'Back to the open island' : 'Private room'), () => { setRoom(N.room ? '' : Math.random().toString(36).slice(2, 8)); setTimeout(players, 700) }), btn('.go.alt', tr('Close'), () => pop())); r.style.marginTop = '1.2rem'; b.append(r)
   })
 }
+/** desenho pequeno do carro, a partir do id */
+function carPic(id) { const i = (S.init.cars || []).indexOf(id); return i < 0 ? '' : h('i.car', { title: tr('Car %s', i + 1), style: `background-image:url(/app/${man.cars});background-position:${i / 9 * 100}% 0;aspect-ratio:${man.carsW / 10}/${man.carsH}` }) }
+function past() {
+  open('past', 760, b => {
+    const d = h('div', '…'), g = btn('.go', tr('Close'), pop); g.style.marginTop = '1.2rem'; b.append(title('History'), d, g)
+    history().then(r => {
+      if (!r.last.length) return d.replaceChildren(para('No finished stage yet. Each one you finish appears here with the car you used.'))
+      const by = new Map(); for (const q of r.cars) (by.get(q.car) || by.set(q.car, []).get(q.car)).push(q); const runs = L => L.reduce((a, q) => a + q.n, 0), L = [...by].sort((a, c) => runs(c[1]) - runs(a[1]))
+      const day = t => new Date(t).toLocaleString(lang(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+      d.replaceChildren(head('Cars used'), ...L.map(([c, Q]) => h('div.used', carPic(c), h('div', wrap(Q.map(q => h('tr', h('td.x', stageName(q.key)), h('td.x', q.n === 1 ? tr('once') : tr('%s times', q.n)), h('td', time(q.t)))))))), head('Last stages'), wrap(r.last.map(q => h('tr', h('td.x', day(q.at)), h('td.x', stageName(q.key) + (q.rally ? `, ${tr('Rally')}` : '')), h('td.x.cp', carPic(q.car)), h('td', time(q.t))))))
+    }, () => d.replaceChildren(para('Times need an Internet connection.')))
+  })
+}
 const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), f = h('form', { onsubmit(e) { e.preventDefault(); if (i.value.trim()) { join(i.value); pop(); close('players'); players(); who() } } }, title('Your name'), i, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
-const stageName = k => { const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') : '' }
+const stageName = k => { if (k === 'rally') return tr('Full rally'); const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') : '' }
 const keyNow = () => { const s = S.state.sel; return s + (S.set.len === 'short' && s !== 'funchal' ? '-short' : '-full') }
 function online(key = keyNow()) {
   open('board', 560, b => { b.append(title('Online times'), h('p', stageName(key))); const d = h('div', '…'), g = btn('.go', tr('Close'), pop); g.style.marginTop = '1.2rem'; b.append(d, g)
     times(key).then(r => d.replaceChildren(r.top.length ? board(r.top) : para('Nobody has a time here yet. Yours can be the first.'), r.mine && r.mine.rank > 50 ? h('p', { style: 'margin-top:.8rem' }, tr('Your best online time is still %s, in place %s.', time(r.mine.t), r.mine.rank)) : ''), () => d.replaceChildren(para('Times need an Internet connection.'))) })
 }
-let recs = {}, recAt = 0; function loadRecs(force) { if (!force && Date.now() - recAt < 20000) return; recAt = Date.now(); records().then(r => { recs = r.best || {}; paintRec() }, () => {}) }
-function paintRec() { const e = $('.rec'); if (!e) return; const r = recs[keyNow()]; e.innerHTML = r ? `${tr('Record')}: <b>${time(r[1])}</b> ${esc(r[0])}` : `<b>${tr('Online times')}</b>` }
+export let recs = {}; let recAt = 0; export function loadRecs(force) { if (!force && Date.now() - recAt < 20000) return; recAt = Date.now(); records().then(r => { recs = r.best || {}; paintRec(); emit('recs') }, () => {}) }
+function paintRec() { const e = $('.rec'); if (!e) return; const r = recs[S.set.mode === 'rally' ? 'rally' : keyNow()]; e.innerHTML = r ? `${tr('Record')}: <b>${time(r[1])}</b> ${esc(r[0])}` : `<b>${tr('Online times')}</b>` }
 
 export function result() {
   const d = S.result, r = d.rally; open('result', 860, b => {
     b.append(h('h2', d.title), h('p', d.sub), row(btn('.go', d.next, () => { close(); A.cmd('next') }), !r && btn('.go.alt', tr('Drive it again'), () => { close(); A.cmd('again') }), btn('.go.alt', tr(r && !d.done ? 'Leave, keep rally' : 'Main menu'), () => { close(); A.cmd('menu') })))
-    const w = btn('.sm', tr('Watch the replay'), () => { close(); A.cmd('replay', true) }); w.style.margin = '.8rem 0 0'; b.append(w, h('div.two', h('div', head('Online times'), h('div', { id: 'onl' })), h('div', head('Stage'), table(d.rows, false))), h('div', h('h3', d.head2), table(d.rows2, d.abs2)))
+    const w = btn('.sm', tr('Watch the replay'), () => { close(); A.cmd('replay', true) }); w.style.margin = '.8rem 0 0'; b.append(w); const onl = h('div', head(r ? 'Rally' : 'Online times'), r && d.real && h('div.big', h('div', tr('Your total'), h('b', time(d.total)))), h('div', { id: 'onl' })), best = h('div', h('h3', d.head2), table(d.rows2, d.abs2))
+    if (d.real) b.append(r ? onl : h('div.two', onl, best)); else b.append(h('div.two', h('div', head('Stage'), table(d.rows, false)), best))
   }, () => { close(); A.cmd('menu') }); paintOnline()
 }
 export function paintOnline() {
   const e = $('#onl'), o = S.online; if (!e) return; if (!o) return e.replaceChildren(''); if (o === 'wait') return e.replaceChildren(para('Sending your time…')); if (o === 'fail') return e.replaceChildren(para('Could not reach the server. Your time stayed on this device.'))
-  recAt = 0; const pos = n => lang() === 'pt' ? n + '.º' : '#' + n; e.replaceChildren(h('p', o.better ? tr('You are %s online.', pos(o.mine.rank)) : tr('Your best online time is still %s, in place %s.', time(o.mine.t), pos(o.mine.rank))), board(o.top, 10), btn('.sm', tr('See all'), () => online(o.key)))
+  const q = o.rally; if (q?.mine) { recAt = 0; const p = n => lang() === 'pt' ? n + '.º' : '#' + n; return e.replaceChildren(h('p', q.better ? tr('You are %s online.', p(q.mine.rank)) : tr('Your best online time is still %s, in place %s.', time(q.mine.t), p(q.mine.rank))), board(q.top, 10), btn('.sm', tr('See all'), () => online('rally'))) }
+  recAt = 0; const pos = n => lang() === 'pt' ? n + '.º' : '#' + n; e.replaceChildren(h('p', o.better ? tr('You are %s online.', pos(o.mine.rank)) : tr('Your best online time is still %s, in place %s.', time(o.mine.t), pos(o.mine.rank))), q && !q.ok ? para('A stage of this rally did not reach the server, so the total will not enter the online table.') : '', q ? h('h3', stageName(o.key)) : '', board(o.top, 10), btn('.sm', tr('See all'), () => online(o.key)))
 }
 function table(rows, abs) { const t0 = rows[0]?.t; return wrap(rows.map((q, i) => h('tr' + (q.me ? '.me' : ''), !abs && h('td', i + 1), h('td.x', q.n), h('td', q.t == null ? '·' : abs || !i ? time(q.t) : '+' + (q.t - t0).toFixed(1))))) }
 
@@ -113,12 +128,12 @@ function free(b, p, st) {
 function stage(b, p, st) {
   const { info, stages } = S.init, s = now(), short = S.set.len === 'short' && st.sel !== 'funchal', best = (st.best || []).find(q => q[0] === st.sel)?.[short ? 2 : 1]
   b.append(h('div.b6', tr('The nine real stages of Rally Vinho Madeira')), h('div.stages', stages.map(q => btn(q.id === st.sel ? '.on' : '', info[q.id].name, () => { st.sel = q.id; A.cmd('stage', q.id); refresh() }))))
-  const r = row(sel3('len', [['full', 'Full stage'], ['short', 'Best 3 km']]), sel3('wx', [['real', 'Rally day'], ['clear', 'Clear'], ['mist', 'Mist'], ['rain', 'Rain']]), sel3('dif', [['0', 'Slow rivals'], ['1', 'Club rivals'], ['2', 'Fast locals']])); r.style.gap = '.4rem'
+  const r = row(sel3('len', [['full', 'Full stage'], ['short', 'Best 3 km']]), sel3('wx', [['real', 'Rally day'], ['clear', 'Clear'], ['mist', 'Mist'], ['rain', 'Rain']]), !N.on && sel3('dif', [['0', 'Slow rivals'], ['1', 'Club rivals'], ['2', 'Fast locals']])); r.style.gap = '.4rem'
   b.append(r, h('button.rec', { onclick: () => online(), type: 'button' }), h('p', { style: 'margin:.8rem 0 .6rem;line-height:1.3;font-size:1.4rem' }, st.txt || ''), h('div.nums', [['Length', s.km.toFixed(2) + ' km'], ['Highest', Math.round(s.hi) + ' m'], ['Climb', Math.round(s.up) + ' m'], ['Your best', best == null ? tr('None') : time(best)]].map(([k, v]) => h('div', tr(k), h('b', v)))), h('canvas.prof')); paintRec(); loadRecs()
   p.append(btn('.go', tr('Drive this stage'), () => A.begin('go')))
 }
 function rally(b, p, st) {
-  const r = st.rally; b.append(h('p', { style: 'line-height:1.35' }, r.text), h('div.sss', Array.from({ length: 15 }, (_, i) => h('i' + (r.on && i < r.at ? '.d' : '') + (i === r.at ? '.n' : ''), i + 1))))
+  const r = st.rally; b.append(h('p', { style: 'line-height:1.35' }, r.text), h('div.sss', Array.from({ length: 15 }, (_, i) => h('i' + (r.on && i < r.at ? '.d' : '') + (i === r.at ? '.n' : ''), i + 1))), N.on && h('button.rec', { onclick: () => online('rally'), type: 'button' })); paintRec(); loadRecs()
   p.append(btn('.go', r.on ? tr('Go on with SS%s', r.at + 1) : tr('Start the rally'), () => A.begin('rally'))); if (r.on) p.append(btn('.quiet', tr('Give up this rally'), giveup))
 }
 export function who() { const e = menu?.querySelector('.who'); if (!e) return; e.querySelector('.dot').className = 'dot' + (N.on ? ' on' : ''); e.querySelector('span').textContent = N.on ? `${N.name || '…'}, ${N.peers.size + 1} online` : tr('Offline') }
@@ -161,7 +176,7 @@ export function build() { // refaz tudo para o tamanho e a lingua atuais; as fol
   const wasMap = !!map; if (map) closeMap(); stack.length = 0; const nb = nameBox; root.replaceChildren(); if (nb) root.append(nb)
   turnEl = h('div', { id: 'turn', onpointerdown(e) { this.setPointerCapture(e.pointerId) }, onpointermove(e) { if (e.buttons) A.cmd('turn', e.movementX / S.u) } }); tagEl = h('div.off', { id: 'tag' })
   const cars = h('div.cars', Array.from({ length: 10 }, (_, i) => { const b = btn('', '', () => { A.set('car', i); refresh() }); b.setAttribute('aria-label', 'Carro ' + (i + 1)); const e = h('i'); e.style.backgroundImage = `url(/app/${man.cars})`; b.append(e); return b }))
-  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.info, 'About', about)),
+  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
     h('div', h('div.ghead', h('div', h('span.c8', tr('Choose a car')), btn('', tr('Tune'), tune)), turnEl), cars, h('div.osm', tr('Map © OpenStreetMap contributors')))), tagEl)
   const keys = h('div', { id: 'keys' }, icon(D.flag, 'Goals', () => { A.cmd('hold', true); A.cmd('goals') }), icon(D.back, 'Back on the road', () => A.cmd('recover')), icon(D.cam, 'Change the camera', () => A.cmd('cam')), icon(D.map, 'Island map', openMap), icon(D.pause, 'Pause', () => A.cmd('pause', true))); keys.children[0].classList.add('fr'); keys.children[3].classList.add('fr')
   root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); sizes(cars); refresh(); show()
