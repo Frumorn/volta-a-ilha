@@ -1,0 +1,41 @@
+# Volta à Ilha no browser
+
+O mesmo motor em C++ da app Android, compilado para WebAssembly, com os menus refeitos em HTML e com jogadores e tempos online.
+
+## Publicar na Cloudflare
+
+A pasta `public/` já vem compilada. Com o Node 22.19 ou mais recente:
+
+    npm install
+    npx wrangler login
+    npx wrangler deploy
+
+No fim aparece o endereço. O nome do projeto está em `wrangler.jsonc` (`name`). Publicar com o nome de um projeto que já existe na conta **substitui** esse projeto.
+
+Pelo painel da Cloudflare: Workers & Pages, Create application, GitHub, este repositório. Build command vazio, Deploy command `npx wrangler deploy`, nome do projeto igual ao `name`.
+
+Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:8787.
+
+## Jogadores e tempos
+
+- Ilha aberta: até 32 jogadores por sala; quando enche, abre-se outra. Sala privada: `/?sala=nome`.
+- Os carros dos outros não batem no teu.
+- Os tempos ficam numa base SQLite do Durable Object `Board`: um registo por jogador e etapa, o melhor. O jogador é reconhecido por um código guardado no browser dele; o nome é livre e pode repetir-se.
+- O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
+- Apagar os tempos de um nome: `npx wrangler secret put ADMIN_KEY` uma vez e depois `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/times?nome=Fulano"`.
+
+## Mudar e compilar
+
+Este repositório só tem o site. Para recompilar, estes ficheiros têm de estar na pasta `web/` do projeto completo, ao lado de `app/` e `tools/`.
+
+| Ficheiro | O que faz |
+|---|---|
+| `src/web.cpp` | liga o motor ao browser: ficheiros, texturas, som, eventos |
+| `src/main.js` | arranque, ciclo, teclado, comando, voz, fotografias |
+| `src/ui.js`, `src/draw.js`, `src/style.css` | menus, mostradores, mapas e polegares |
+| `src/net.js`, `src/server.js` | jogadores e tempos, no browser e na Cloudflare |
+| `pack.py` | junta e comprime os dados, textos (de `Lang.kt`) e letras |
+
+- Só interface ou textos: `./build.sh assets` (Python 3 com `fonttools`, `brotli` e `pillow`).
+- Lógica ou C++: `node aot.js` em `tools/gerar`, como na app, e depois `./build.sh` (Emscripten 4).
+- Só servidor: `npx wrangler deploy` chega.

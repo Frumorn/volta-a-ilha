@@ -1,0 +1,3 @@
+{ "name": "volta-a-ilha", "private": true, "version": "2.5.0", "type": "module",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "assets": "./build.sh assets", "compile": "./build.sh" },
+  "devDependencies": { "esbuild": "^0.25.0", "wrangler": "^4.0.0", "xz-decompress": "^0.2.2" } }
