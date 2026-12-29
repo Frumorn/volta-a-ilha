@@ -52,7 +52,8 @@ const names = new Map()
 const hooks = {
   /** Letreiro com um texto que nao vem nos recursos (etapas ao contrario e dos jogadores). */
   drawLabel(j) {
-    if (!j) return null; const [t, bg, fg, w, h] = JSON.parse(j), c = document.createElement('canvas'), x = c.getContext('2d'); c.height = 128; c.width = Math.max(64, Math.min(1024, Math.round(128 * w / h))); x.fillStyle = bg; x.fillRect(0, 0, c.width, 128); x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle'
+    if (!j) return null; const [t, bg, fg, w, h] = JSON.parse(j), c = document.createElement('canvas'), x = c.getContext('2d'); c.height = 128; c.width = Math.max(64, Math.min(1024, Math.round(128 * w / h))); x.translate(0, 128); x.scale(1, -1); // o motor le as texturas de baixo para cima
+    x.fillStyle = bg; x.fillRect(0, 0, c.width, 128); x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle'
     let s = 92; do x.font = `700 ${s}px BC`; while (x.measureText(t).width > c.width - 24 && (s -= 4) > 16); x.fillText(t, c.width / 2, 68); return c
   },
   onEvent(t, a, b, x, y) {
