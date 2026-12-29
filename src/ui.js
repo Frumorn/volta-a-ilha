@@ -1,6 +1,7 @@
 // Menus e folhas. O estado vem todo do motor (S.state, S.result...), como na app.
 import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
 import { N, join, setRoom, roomLink, times, records, history, here } from './net.js'
+import { C, register, login, finishLogin, logout, change } from './conta.js'
 import { profile, IslandMap, pad } from './draw.js'
 let A, man // acoes dadas pelo main.js
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -17,7 +18,7 @@ let menu, load, map = null, turnEl, tagEl, bars = [0, 0, 1, 1]; export const ui 
 const stack = []
 function open(kind, width, fill, back = () => pop()) { close(kind); const body = h('div'), s = h('div.scrim', h('div.sheet', { style: `width:${width / 10}rem`, role: 'dialog', ariaModal: 'true' }, h('div.band'), body)); fill(body); root.append(s); stack.push({ kind, s, back }); if (!S.touch) body.querySelector('button,input')?.focus({ preventScroll: true }) }
 function pop() { stack.pop()?.s.remove() }
-export function close(kind) { for (const o of stack.filter(o => !kind || o.kind === kind)) { o.s.remove(); stack.splice(stack.indexOf(o), 1) } }
+export function close(kind) { for (const o of stack.filter(o => kind ? o.kind === kind : o.kind !== 'conta')) { o.s.remove(); stack.splice(stack.indexOf(o), 1) } }
 export function back() { if (map) { closeMap(); return true } const o = stack.at(-1); if (o) { o.back(); return true } return false }
 const title = s => h('h2', tr(s)), head = s => h('h3', tr(s)), para = s => h('p', tr(s)), row = (...k) => h('div.row', ...k)
 const ask = (t, s, yes, no, act) => open('ask', 520, b => b.append(title(t), para(s), row(btn('.go', tr(yes), () => { pop(); act() }), btn('.go.alt', tr(no), pop))))
@@ -50,12 +51,36 @@ const wrap = rows => h('table', h('tbody', rows)), board = (L, n = 50) => wrap(L
 function players() {
   open('players', 620, b => {
     b.append(title('Players')); const st = !N.on ? tr('Times need an Internet connection.') : N.room ? tr('You are in the private room "%s". Only people with the link get in.', N.room) : tr('You are on the open island. Everybody meets here.'); b.append(h('p', st))
-    const L = [...N.peers.values()]; b.append(h('div.pl', h('span', `${N.name} (${tr('you')})`), btn('.sm', tr('Change name'), rename)))
+    const L = [...N.peers.values()]; b.append(h('div.pl', h('span', `${N.name} (${tr('you')})`), btn('.sm', tr('Change name'), rename)), h('div.pl', h('span', C.user ? tr('Account: %s', C.user) : tr('Account')), h('small', C.user ? '' : tr('Play on several computers')), accBtn('.sm')))
     for (const p of L) { const s = p.scope === '-' ? tr('in the menu') : p.scope === 'livre' ? tr('free drive') : stageName(p.scope); b.append(h('div.pl', h('span', p.name), h('small', s), p.scope === 'livre' && p.x && S.ready && btn('.sm', tr('Go there'), () => { close(); if (map) closeMap(); A.driveTo(p.x, p.z) }))) }
     if (!L.length && N.on) b.append(h('p', { style: 'margin:1rem 0' }, tr('Nobody else is here yet. Send the link to a friend.')))
     const r = row(btn('.go', tr('Copy link'), async () => { const u = roomLink(N.room); try { await navigator.clipboard.writeText(u); toast(tr('Link copied')) } catch { prompt(tr('Copy link'), u) } }), btn('.go.alt', tr(N.room ? 'Back to the open island' : 'Private room'), () => { setRoom(N.room ? '' : Math.random().toString(36).slice(2, 8)); setTimeout(players, 700) }), btn('.go.alt', tr('Close'), () => pop())); r.style.marginTop = '1.2rem'; b.append(r)
   })
 }
+// ---------- conta ----------
+const WHY = { rede: 'Could not reach the server. Check your Internet connection.', credenciais: 'The details are not right.', ocupado: 'That user name is taken. Choose another.', tentativas: 'Too many attempts. Wait 15 minutes and try again.', sessao: 'Your session ended. Sign in again.', iguais: 'The two passwords are different.' }
+const why = e => tr(WHY[e.message] || 'Something went wrong. Try again.')
+function account(view) {
+  close('conta'); const F = {}, form = (t, send, make, links, go) => open('conta', 460, b => {
+    const e = h('p.err', { role: 'alert' }), s = h('button.go', tr(send))
+    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); e.textContent = ''; s.disabled = true; s.textContent = tr('One moment…'); try { if (F.again && F.again.value !== F.pass.value) throw new Error('iguais'); await go() } catch (y) { e.textContent = why(y); s.disabled = false; s.textContent = tr(send) } } }, title(t), make, e, s), h('div.lnks', links.map(([l, v]) => btn('.lnk', tr(l), () => account(v))), btn('.lnk', tr('Close'), () => close('conta'))))
+  })
+  const field = (k, l, p) => { F[k] = h('input.field', { id: 'c-' + k, required: true, spellcheck: false, autocapitalize: 'none', ...p }); return [h('label', { htmlFor: 'c-' + k }, tr(l)), F[k]] }
+  const user = () => field('user', 'User name', { autocomplete: 'username', maxLength: 16, pattern: '[A-Za-z0-9._\\-]{3,16}', title: tr('3 to 16 letters without accents, digits, dots or dashes.') })
+  const now = (k, l) => field(k, l, { type: 'password', autocomplete: 'current-password' }), fresh = l => [field('pass', l, { type: 'password', autocomplete: 'new-password', minLength: 8 }), field('again', 'Repeat the password', { type: 'password', autocomplete: 'new-password' })]
+  /** Mostra o codigo de recuperacao; so se sai pelo botao. */
+  const code = (c, next) => { const o = stack.find(o => o.kind === 'conta'); o.back = () => {}; o.s.querySelector('.sheet>div:last-child').replaceChildren(title('Keep this code'), para('It is the only way to get the account back if you forget the password. It is shown only once.'), h('p.code', c), row(btn('.go.alt', tr('Copy'), async () => { try { await navigator.clipboard.writeText(c); toast(tr('Code copied')) } catch {} }), btn('.go', tr('I have kept it'), next))) }
+  const done = () => { close('conta'); accLine(); if (stack.some(o => o.kind === 'players')) players() }
+  if (view === 'conta') open('conta', 460, b => { const e = h('p.err'); b.append(h('h2', tr('Account: %s', C.user)), para('Your times, history, settings and progress go with you to any computer where you sign in.'), h('div.col', btn('.go.alt', tr('Change password'), () => account('mudar')), btn('.go.alt', tr('Sign out'), async ev => { const s = ev.currentTarget; s.disabled = true; try { await logout() } catch (x) { s.disabled = false; e.textContent = why(x) } }), btn('.go', tr('Close'), () => close('conta'))), e) })
+  else if (view === 'criar') form('Create account', 'Create account', [para('The times you already have in this browser stay in the account.'), user(), fresh('Password (8 characters or more)')], [['I already have an account', 'entrar']], async () => code(await register(F.user.value, F.pass.value, N.name || F.user.value), done))
+  else if (view === 'recuperar') form('Forgot the password', 'Change password', [para('Use the recovery code you were given when you created the account.'), user(), field('code', 'Recovery code', { autocomplete: 'off', maxLength: 24 }), fresh('New password (8 characters or more)')], [['Go back', 'entrar']], async () => code(await login(F.user.value, F.pass.value, false, F.code.value), finishLogin))
+  else if (view === 'mudar') form('Change password', 'Change password', [para('The other computers have to sign in again.'), now('old', 'Current password'), fresh('New password (8 characters or more)')], [['Go back', 'conta']], async () => code(await change(F.old.value, F.pass.value), done))
+  else { const j = h('input', { type: 'checkbox' }); form('Sign in', 'Sign in', [user(), now('pass', 'Password'), !C.user && h('label.chk', j, tr('Bring the times made in this browser into the account'))], [['Create account', 'criar'], ['Forgot the password', 'recuperar']].slice(C.user ? 1 : 0), async () => { await login(F.user.value, F.pass.value, j.checked); finishLogin() }) }
+}
+const accText = () => C.user ? tr('Account: %s', C.user) : tr('Already have an account?'), accBtn = cl => btn(cl, tr(C.user && !C.lost ? 'Manage' : 'Sign in'), () => account(C.user && !C.lost ? 'conta' : 'entrar'))
+const accLine = () => nameBox?.querySelector('.acc').replaceChildren(accText(), accBtn('.lnk'))
+on('session', () => { toast(tr(WHY.sessao)); accLine() })
+
 /** desenho pequeno do carro, a partir do id */
 function carPic(id) { const i = (S.init.cars || []).indexOf(id); return i < 0 ? '' : h('i.car', { title: tr('Car %s', i + 1), style: `background-image:url(/app/${man.cars});background-position:${i / 9 * 100}% 0;aspect-ratio:${man.carsW / 10}/${man.carsH}` }) }
 function past() {
@@ -152,7 +177,7 @@ function loadTick() { // o traco usa pixeis do ecra (non-scaling-stroke), por is
 /** Pede o nome enquanto a ilha carrega. */
 export function askName(done) {
   const i = h('input.field', { id: 'nome', value: N.name, maxLength: 16, autocomplete: 'nickname', spellcheck: false }), g = h('button.go', tr('Play')); let sent = false
-  nameBox = h('form.name', { onsubmit(e) { e.preventDefault(); if (!i.value.trim()) return i.focus(); sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('label', { htmlFor: 'nome' }, tr('Your name')), i, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); root.append(nameBox); if (!S.touch) i.focus()
+  nameBox = h('form.name', { onsubmit(e) { e.preventDefault(); if (!i.value.trim()) return i.focus(); sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('label', { htmlFor: 'nome' }, tr('Your name')), i, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); nameBox.append(h('div.acc')); accLine(); root.append(nameBox); if (!S.touch) (N.name ? g : i).focus()
   const upd = () => { if (!nameBox) return; if (sent && !S.ready) g.textContent = tr('Loading %s', Math.round(A.progress() * 100) + ' %'); if (sent && S.ready) { nameBox.remove(); nameBox = null; clearInterval(iv); show() } }, iv = setInterval(upd, 200); on('ready', upd)
 }
 export const entered = () => !nameBox
@@ -173,13 +198,13 @@ export const leave = () => A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
 export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && S.free)); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
 
 export function build() { // refaz tudo para o tamanho e a lingua atuais; as folhas fecham
-  const wasMap = !!map; if (map) closeMap(); stack.length = 0; const nb = nameBox; root.replaceChildren(); if (nb) root.append(nb)
+  if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)
   turnEl = h('div', { id: 'turn', onpointerdown(e) { this.setPointerCapture(e.pointerId) }, onpointermove(e) { if (e.buttons) A.cmd('turn', e.movementX / S.u) } }); tagEl = h('div.off', { id: 'tag' })
   const cars = h('div.cars', Array.from({ length: 10 }, (_, i) => { const b = btn('', '', () => { A.set('car', i); refresh() }); b.setAttribute('aria-label', 'Carro ' + (i + 1)); const e = h('i'); e.style.backgroundImage = `url(/app/${man.cars})`; b.append(e); return b }))
   menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
     h('div', h('div.ghead', h('div', h('span.c8', tr('Choose a car')), btn('', tr('Tune'), tune)), turnEl), cars, h('div.osm', tr('Map © OpenStreetMap contributors')))), tagEl)
   const keys = h('div', { id: 'keys' }, icon(D.flag, 'Goals', () => { A.cmd('hold', true); A.cmd('goals') }), icon(D.back, 'Back on the road', () => A.cmd('recover')), icon(D.cam, 'Change the camera', () => A.cmd('cam')), icon(D.map, 'Island map', openMap), icon(D.pause, 'Pause', () => A.cmd('pause', true))); keys.children[0].classList.add('fr'); keys.children[3].classList.add('fr')
-  root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); sizes(cars); refresh(); show()
+  root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); root.append(...keepS.map(o => o.s)); if (act?.matches?.('input') && root.contains(act)) act.focus(); sizes(cars); refresh(); show()
 }
 function sizes(cars) {
   const w = innerWidth, H = innerHeight, u = S.u, i = A.insets(), px = k => k * u, sw = i.l + Math.min(px(420), Math.max(px(300), (w - i.l - i.r) * .45)); menu.querySelector('.side').style.width = sw + 'px'; menu.querySelector('.right').style.left = sw + 'px'

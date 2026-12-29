@@ -1,8 +1,7 @@
 // Online: quem anda na ilha e os tempos das etapas. Sem rede, o jogo segue na mesma.
 import { S, emit } from './state.js'
-const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } }
+import { store, me, sessionLost } from './conta.js'
 export { store }
-let uid = store.get('volta.uid'); if (!uid) { uid = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); store.set('volta.uid', uid) }
 export const N = { on: false, id: 0, name: store.get('volta.nome') || '', room: roomOf(), at: '', peers: new Map(), scope: '-', car: 0 }
 let ws = null, wait = 1000, tries = 1, wanted = false, lastSend = 0, seq = 0, ping = 0
 
@@ -11,7 +10,7 @@ export const roomLink = r => location.origin + '/' + (r ? '?sala=' + r : '')
 export const cleanName = s => s.normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16)
 
 export function join(name) { N.name = cleanName(name); store.set('volta.nome', N.name); wanted = true; if (ws && ws.readyState === 1) ws.send(JSON.stringify(['n', N.name])); else open() }
-export function setRoom(r) { N.room = r; history.replaceState(null, '', r ? '?sala=' + r : '/'); tries = 1; wait = 300; if (ws) ws.close(); else open() }
+export function setRoom(r) { N.room = r; globalThis.history.replaceState(null, '', r ? '?sala=' + r : '/'); tries = 1; wait = 300; if (ws) ws.close(); else open() }
 function open() {
   if (!wanted || ws) return; clearInterval(ping)
   const room = N.room ? 'p-' + N.room : 'ilha-' + tries, q = new URLSearchParams({ sala: room, nome: N.name, carro: N.car })
@@ -62,24 +61,24 @@ export function send(me, moving) {
 export function scope(s) { if (s === N.scope) return; N.scope = s; lastSend = 0; if (s === '-' && N.on && ws.readyState === 1) ws.send(JSON.stringify(['s', Math.round(performance.now()), '-', N.car, 0, 0, 0, 0, 0, 0, 0, 0, 0])) }
 
 // ---------- tempos ----------
-const api = async (path, body) => { const r = await fetch('/api/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.erro || r.status); return j }
+const api = async (path, body) => { const r = await fetch('/api/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-jogador': me() }, body: JSON.stringify(body) } : { headers: { 'x-jogador': me() } }); const j = await r.json().catch(() => ({})); if (r.status === 401) sessionLost(); if (!r.ok) throw new Error(j.erro || r.status); return j }
 let ticket = null
-export function startRun(key) { ticket = { key, p: api('start', { uid, key }).catch(() => null) } }
+export function startRun(key) { ticket = { key, p: api('start', { key }).catch(() => null) } }
 export async function finishRun(f, wx) {
   const k = ticket; ticket = null; if (!k || k.key !== f.key) return null; const t = await k.p; if (!t) throw new Error('rede')
-  return api('finish', { uid, run: t.run, nome: N.name, carro: f.car, t: f.t, pen: f.pen, wx, rali: f.rally || 0 })
+  return api('finish', { run: t.run, nome: N.name, carro: f.car, t: f.t, pen: f.pen, wx, rali: f.rally || 0 })
 }
 // percurso do recordista: diferencas de 16 bits, comprimidas (1 a 20 KB por etapa)
 const pipe = (b, s) => new Response(new Blob([b]).stream().pipeThrough(s))
 export async function sendGhost(key, g) {
   const n = g.length, d = new DataView(new ArrayBuffer(16 + (n - 4) * 2)); for (let i = 0; i < n; i++) if (i < 4) d.setInt32(i * 4, g[i], true); else { const v = g[i] - g[i - 4]; if (v < -32768 || v > 32767) return; d.setInt16(16 + (i - 4) * 2, v, true) }
-  const b = await pipe(d.buffer, new CompressionStream('deflate')).arrayBuffer(); await fetch(`/api/ghost?key=${key}&uid=${uid}`, { method: 'POST', body: b })
+  const b = await pipe(d.buffer, new CompressionStream('deflate')).arrayBuffer(); await fetch(`/api/ghost?key=${key}`, { method: 'POST', headers: { 'x-jogador': me() }, body: b })
 }
 export async function getGhost(key) {
   const r = await fetch('/api/ghost?key=' + key); if (!r.ok) return null; const R = r.body.pipeThrough(new DecompressionStream('deflate')).getReader(), L = []; let size = 0
   for (;;) { const { done, value } = await R.read(); if (done) break; size += value.length; if (size > 40000) { R.cancel(); return null } L.push(value) }
   if (size < 32 || size % 8) return null; const d = new DataView(await new Blob(L).arrayBuffer()), n = (size - 16) / 2 + 4, g = []; for (let i = 0; i < n; i++) g.push(i < 4 ? d.getInt32(i * 4, true) : g[i - 4] + d.getInt16(16 + (i - 4) * 2, true)); return g
 }
-export const times = key => api('times?key=' + encodeURIComponent(key) + '&uid=' + uid)
-export const history = async () => { const r = await fetch('/api/history', { method: 'POST', body: uid }); if (!r.ok) throw new Error(r.status); return r.json() }
+export const times = key => api('times?key=' + encodeURIComponent(key))
+export const history = () => api('history', {})
 export const records = () => api('times')

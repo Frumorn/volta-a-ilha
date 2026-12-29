@@ -20,7 +20,9 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 
 - Ilha aberta: até 32 jogadores por sala; quando enche, abre-se outra. Sala privada: `/?sala=nome`.
 - Os carros dos outros não batem no teu.
-- Os tempos ficam numa base SQLite do Durable Object `Board`: um registo por jogador e etapa, o melhor. O jogador é reconhecido por um código guardado no browser dele; o nome é livre e pode repetir-se.
+- Os tempos ficam numa base SQLite do Durable Object `Board`: um registo por jogador e etapa, o melhor.
+- Conta opcional (utilizador e palavra-passe) para jogar em vários computadores: tempos, histórico, definições, recordes e progresso. Gráficos, som e comandos são de cada aparelho. Sem conta, o jogador é reconhecido por um código guardado no browser. O nome mostrado é livre e pode repetir-se.
+- A palavra-passe não sai do browser: segue o resultado de PBKDF2, que o servidor guarda com sal e resumido. Quem a esquecer precisa do código de recuperação que recebeu ao criar a conta; não há email.
 - Com ligação, os rivais inventados desaparecem: tabelas, parciais e rali usam só jogadores reais. Sem Internet, voltam para haver com quem competir.
 - O fantasma é o do recordista da etapa, o do próprio jogador ou nenhum (Definições, Fantasma). Só se guarda o percurso do recorde.
 - O histórico guarda todas as etapas acabadas de cada jogador, com carro, tempo e data. Só o próprio o vê.
@@ -37,6 +39,7 @@ Este repositório só tem o site. Para recompilar, estes ficheiros têm de estar
 | `src/web.cpp` | liga o motor ao browser: ficheiros, texturas, som, eventos |
 | `src/main.js` | arranque, ciclo, teclado, comando, voz, fotografias |
 | `src/ui.js`, `src/draw.js`, `src/style.css` | menus, mostradores, mapas e polegares |
+| `src/conta.js` | conta, sessão e progresso guardado |
 | `src/net.js`, `src/server.js` | jogadores e tempos, no browser e na Cloudflare |
 | `pack.py` | junta e comprime os dados, textos (de `Lang.kt`) e letras |
 

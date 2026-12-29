@@ -2,6 +2,7 @@
 import man from '../build/manifest.json'
 import { S, on, emit, tr, lang } from './state.js'
 import { N, store, join, poses, send, scope, startRun, finishRun, sendGhost, getGhost, times, here } from './net.js'
+import { pull, saved, flushSave } from './conta.js'
 import * as D from './draw.js'
 import * as U from './ui.js'
 const $ = id => document.getElementById(id), gl = $('gl'), pad = D.pad
@@ -15,7 +16,8 @@ function measure() {
   const d = Math.min(devicePixelRatio || 1, S.touch ? 3 : 2); gl.width = Math.round(w * d); gl.height = Math.round(h * d); if (M) M._webConf(period, Math.min(1, Math.max(.25, .7 / d)), Math.min(1, Math.max(.4, (S.touch ? 2 : 1.6) / d)))
 }
 const edges = () => { const u = S.u; return { l: act.l + 12 * u, t: act.t + 9 * u, r: act.r + 12 * u, b: act.b + 9 * u } }
-let rz; function resize() { clearTimeout(rz); rz = setTimeout(() => { const m = S.mode; measure(); U.build(); D.layout(edges()); if (m === 'pause') U.paused(); else if (m === 'result') U.result() }, 80) }
+let rz; function resize() { clearTimeout(rz); const f = document.activeElement; if (S.touch && f?.matches?.('input.field')) return f.addEventListener('blur', resize, { once: true }) // o teclado do telemovel nao desfaz o que se escreve
+  rz = setTimeout(() => { const m = S.mode; measure(); U.build(); D.layout(edges()); if (m === 'pause') U.paused(); else if (m === 'result') U.result() }, 80) }
 
 // ---------- motor ----------
 const str = (f, ...a) => { const p = a.map(x => M.stringToNewUTF8(x)); f(...p); p.forEach(x => M._free(x)) }
@@ -49,7 +51,7 @@ const onUi = {
 const names = new Map()
 const hooks = {
   onEvent(t, a, b, x, y) {
-    if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) try { navigator.vibrate?.(Math.min(400, x)) } catch {} } else if (t === 4) store.set('volta.save', a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
+    if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) try { navigator.vibrate?.(Math.min(400, x)) } catch {} } else if (t === 4) saved(a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
   },
   onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else label(a) }
 }
@@ -118,7 +120,7 @@ function told() { M._webSpeaking(talk > 0 ? 1 : 0) }
 function speak(text, l, urgent) { const v = synth && voices(l); if (!v) { talk = 0; return told() } if (urgent) hush(); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = 1.35; u.volume = Math.min(1, S.set.vol ?? .8); talk++; let over = false; const end = () => { if (!over) { over = true; talk = Math.max(0, talk - 1); told() } }; u.onend = u.onerror = end; setTimeout(end, 5000); synth.speak(u); told() }
 function hush() { talk = 0; synth?.cancel(); told() }
 let lock = null; async function awake(v) { try { if (v && !lock) lock = await navigator.wakeLock?.request('screen'); else if (!v && lock) { await lock.release(); lock = null } } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.hidden) { down.clear(); pad.c && pad.off(); if (S.mode === 'run') cmd('pause', true); ctx?.suspend(); synth?.cancel(); lock = null } else ctx?.resume() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) { flushSave(); down.clear(); pad.c && pad.off(); if (S.mode === 'run') cmd('pause', true); ctx?.suspend(); synth?.cancel(); lock = null } else ctx?.resume() })
 
 // ---------- fotografias ----------
 function photo({ report }) { // no mesmo quadro em que se desenhou, senao a imagem ja la nao esta
@@ -142,9 +144,9 @@ async function boot() {
   if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined' || !document.createElement('canvas').getContext('webgl2')) { clearInterval(spin); return U.fatal('Your browser cannot run the game', 'It needs WebGL 2 and shared memory. Update the browser or try Chrome, Edge, Firefox or Safari.') }
   U.askName(n => { if (S.touch && document.fullscreenEnabled) A.fullscreen(); join(n) }); U.show()
   try {
-    const p = rate(), [packs, imgs, mod] = await Promise.all([unpack(man.packs), images(), script('/app/' + man.js).then(() => Volta({ ...hooks, canvas: gl, locateFile: f => '/app/' + (f.endsWith('.wasm') ? man.wasm : man.js), mainScriptUrlOrBlob: '/app/' + man.js, images: {} }))]); mod.images = imgs; period = Math.max(4, await p)
+    const p = rate(), [save, packs, imgs, mod] = await Promise.all([pull(), unpack(man.packs), images(), script('/app/' + man.js).then(() => Volta({ ...hooks, canvas: gl, locateFile: f => '/app/' + (f.endsWith('.wasm') ? man.wasm : man.js), mainScriptUrlOrBlob: '/app/' + man.js, images: {} }))]); mod.images = imgs; period = Math.max(4, await p)
     for (const b of packs) for (const [k, d] of entries(b)) { const q = mod._malloc(d.length || 1), n = mod.stringToNewUTF8(k); mod.HEAPU8.set(d, q); mod._webFile(n, q, d.length); mod._free(n) }
-    M = mod; gl.addEventListener('webglcontextlost', e => { e.preventDefault(); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }); let ok; str(s => { ok = M._webInit(s) }, store.get('volta.save') || '{}'); if (!ok) throw new Error('webgl'); measure(); clearInterval(spin); cmd('ui', lang()); U.build(); D.layout(edges()); requestAnimationFrame(frame)
+    M = mod; gl.addEventListener('webglcontextlost', e => { e.preventDefault(); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }); let ok; str(s => { ok = M._webInit(s) }, save); if (!ok) throw new Error('webgl'); measure(); clearInterval(spin); cmd('ui', lang()); U.build(); D.layout(edges()); requestAnimationFrame(frame)
   } catch (e) { console.error(e); clearInterval(spin); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }
 }
 on('toast', s => U.toast(s)); on('joined', n => { if (S.ready && S.mode !== 'boot') U.toast(`${n} ${tr('joined')}`) }); addEventListener('resize', resize); synth?.getVoices()
