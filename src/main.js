@@ -108,11 +108,18 @@ addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touchMode(
 for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('pad').addEventListener(t, e => { e.preventDefault(); if (t === 'pointerdown') $('pad').setPointerCapture(e.pointerId); pad.event(e) })
 pad.buzz = n => { try { navigator.vibrate?.(n) } catch {} }
 // a ilha do menu e o modo foto: arrastar, tocar, dois dedos ou a roda do rato
-const F = new Map(); let moved = 0
-gl.addEventListener('pointerdown', e => { gl.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); if (F.size > 1) moved = 999; else { moved = 0; if (S.mode === 'menu') cmd('touch') } })
-gl.addEventListener('pointermove', e => { const p = F.get(e.pointerId); if (!p) return; const ph = S.mode === 'photo', gap = () => { const [a, b] = [...F.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, g0 = F.size > 1 ? gap() : 0, dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (!ph && S.mode !== 'menu') return; if (F.size > 1) return cmd(ph ? 'pzoom' : 'zoom', g0 / Math.max(1, gap())); moved += Math.abs(dx) + Math.abs(dy); if (ph) cmd('orbit', dx / S.u, dy / S.u); else if (moved > 8 * S.u) cmd('drag', dx / S.u, dy / S.u) })
-for (const t of ['pointerup', 'pointercancel']) gl.addEventListener(t, e => { const one = F.size === 1; F.delete(e.pointerId); if (t === 'pointerup' && one && S.mode === 'menu' && moved <= 8 * S.u) cmd('tap', e.clientX / S.u, e.clientY / S.u) })
-gl.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(e.deltaY * .0012); if (S.mode === 'menu') cmd('zoom', f); else if (S.mode === 'photo') cmd('pzoom', f) }, { passive: false })
+// no menu, um dedo ou o botao esquerdo desloca a ilha; dois dedos deslocam, rodam e aproximam; o botao direito roda
+const F = new Map(); let moved = 0, side = false
+const two = () => { const [a, b] = [...F.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1]), Math.atan2(b[1] - a[1], b[0] - a[0])] }
+gl.addEventListener('contextmenu', e => e.preventDefault())
+gl.addEventListener('pointerdown', e => { gl.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); if (F.size > 1) moved = 999; else { moved = 0; side = e.button === 2 || e.shiftKey; if (S.mode === 'menu') cmd('touch') } })
+gl.addEventListener('pointermove', e => {
+  const p = F.get(e.pointerId); if (!p) return; const ph = S.mode === 'photo', g = F.size > 1 ? two() : null, dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (!ph && S.mode !== 'menu') return
+  if (g) { const n = two(), f = g[2] / Math.max(1, n[2]); if (ph) return cmd('pzoom', f); cmd('pan', (n[0] - g[0]) / S.u, (n[1] - g[1]) / S.u); cmd('spin', Math.atan2(Math.sin(n[3] - g[3]), Math.cos(n[3] - g[3]))); return cmd('zoom', f, n[0] / S.u, n[1] / S.u) }
+  moved += Math.abs(dx) + Math.abs(dy); if (ph) cmd('orbit', dx / S.u, dy / S.u); else if (moved > 8 * S.u) { gl.classList.add('drag'); cmd(side ? 'drag' : 'pan', dx / S.u, dy / S.u) }
+})
+for (const t of ['pointerup', 'pointercancel']) gl.addEventListener(t, e => { const one = F.size === 1; F.delete(e.pointerId); gl.classList.remove('drag'); if (one && !side && S.mode === 'menu' && moved > 8 * S.u) cmd('fling'); if (t === 'pointerup' && one && !side && S.mode === 'menu' && moved <= 8 * S.u) cmd('tap', e.clientX / S.u, e.clientY / S.u) })
+gl.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(e.deltaY * .0012); if (S.mode === 'menu') cmd('zoom', f, e.clientX / S.u, e.clientY / S.u); else if (S.mode === 'photo') cmd('pzoom', f) }, { passive: false })
 
 // ---------- som e voz ----------
 let ctx = null

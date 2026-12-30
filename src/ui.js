@@ -1,6 +1,6 @@
 // Menus e folhas. O estado vem todo do motor (S.state, S.result...), como na app.
 import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
-import { N, join, setRoom, roomLink, times, records, history, ownStages, makeStage, dropStage, here } from './net.js'
+import { N, join, nameFree, setRoom, roomLink, times, records, history, ownStages, makeStage, dropStage, here } from './net.js'
 import { C, register, login, finishLogin, logout, change } from './conta.js'
 import { profile, IslandMap, pad } from './draw.js'
 let A, man // acoes dadas pelo main.js
@@ -94,7 +94,8 @@ function name() {
 }
 
 // ---------- conta ----------
-const WHY = { rede: 'Could not reach the server. Check your Internet connection.', credenciais: 'The details are not right.', ocupado: 'That user name is taken. Choose another.', tentativas: 'Too many attempts. Wait 15 minutes and try again.', sessao: 'Your session ended. Sign in again.', iguais: 'The two passwords are different.' }
+const WHY = { rede: 'Could not reach the server. Check your Internet connection.', credenciais: 'The details are not right.', ocupado: 'That name already belongs to a player. Choose another.', tentativas: 'Too many attempts. Wait 15 minutes and try again.', sessao: 'Your session ended. Sign in again.', iguais: 'The two passwords are different.' }
+const taken = () => tr('That name belongs to another player. Choose another, or sign in if it is yours.')
 const why = e => tr(WHY[e.message] || 'Something went wrong. Try again.')
 function account(view) {
   close('conta'); const F = {}, form = (t, send, make, links, go) => open('conta', 460, b => {
@@ -131,7 +132,7 @@ function past() {
     }, () => d.replaceChildren(para('Times need an Internet connection.')))
   })
 }
-const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), f = h('form', { onsubmit(e) { e.preventDefault(); if (i.value.trim()) { join(i.value); pop(); close('profile'); myProfile(); who() } } }, title('Your name'), i, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
+const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), er = h('p.err', { role: 'alert' }), f = h('form', { async onsubmit(e) { e.preventDefault(); er.textContent = ''; if (i.value.trim()) { if (!await nameFree(i.value)) { er.textContent = taken(); return i.select() } join(i.value); pop(); close('profile'); myProfile(); who() } } }, title('Your name'), i, er, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
 const stageName = k => { if (k === 'rally') return tr('Full rally'); const inv = k.endsWith('-inv') ? ', ' + tr('Reversed').toLowerCase() : ''; if (k.startsWith('c-')) return (S.ownNames?.[k.slice(0, 12)] || ownL.find(s => s.id === k.slice(0, 12))?.n || tr('A player\'s stage')) + inv; const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') + inv : '' }
 const keyNow = () => { const s = S.state.sel; return s + (S.set.len === 'short' && s !== 'funchal' ? '-short' : '-full') + (S.set.rev === '1' ? '-inv' : '') }
 function online(key = keyNow()) {
@@ -213,8 +214,8 @@ function loadTick() { // o traco usa pixeis do ecra (non-scaling-stroke), por is
 }
 /** Pede o nome enquanto a ilha carrega. */
 export function askName(done) {
-  const i = h('input.field', { id: 'nome', value: N.name, maxLength: 16, autocomplete: 'nickname', spellcheck: false }), g = h('button.go', tr('Play')); let sent = false
-  nameBox = h('form.name', { onsubmit(e) { e.preventDefault(); if (!i.value.trim()) return i.focus(); sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('div.asme', tr('Playing as'), h('b')), h('label', { htmlFor: 'nome' }, tr('Your name')), i, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); nameBox.append(h('div.acc')); accLine(); root.append(nameBox); if (!S.touch) (N.name ? g : i).focus()
+  const i = h('input.field', { id: 'nome', value: N.name, maxLength: 16, autocomplete: 'nickname', spellcheck: false }), g = h('button.go', tr('Play')), er = h('p.err', { role: 'alert' }); let sent = false, busy = false
+  nameBox = h('form.name', { async onsubmit(e) { e.preventDefault(); if (sent || busy) return; if (!i.value.trim()) return i.focus(); er.textContent = ''; busy = true; const ok = await nameFree(i.value); busy = false; if (!nameBox) return; if (!ok) { er.textContent = taken(); return i.select() } sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('div.asme', tr('Playing as'), h('b')), h('label', { htmlFor: 'nome' }, tr('Your name')), i, er, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); nameBox.append(h('div.acc')); accLine(); root.append(nameBox); if (!S.touch) (N.name ? g : i).focus()
   const upd = () => { if (!nameBox) return; if (sent && !S.ready) g.textContent = tr('Loading %s', Math.round(A.progress() * 100) + ' %'); if (sent && S.ready) { nameBox.remove(); nameBox = null; clearInterval(iv); show() } }, iv = setInterval(upd, 200); on('ready', upd)
 }
 export const entered = () => !nameBox
@@ -238,7 +239,7 @@ export function build() { // refaz tudo para o tamanho e a lingua atuais; as fol
   const ed_ = !!map?.editing; if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)
   turnEl = h('div', { id: 'turn', onpointerdown(e) { this.setPointerCapture(e.pointerId) }, onpointermove(e) { if (e.buttons) A.cmd('turn', e.movementX / S.u) } }); tagEl = h('div.off', { id: 'tag' })
   const cars = h('div.cars', Array.from({ length: 10 }, (_, i) => { const b = btn('', '', () => { A.set('car', i); refresh() }); b.setAttribute('aria-label', 'Carro ' + (i + 1)); const e = h('i'); e.style.backgroundImage = `url(/app/${man.cars})`; b.append(e); return b }))
-  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who.me_', { onclick: myProfile, type: 'button', title: tr('Profile') }), h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
+  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div', h('div.tools', h('button.who.me_', { onclick: myProfile, type: 'button', title: tr('Profile') }), h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)), h('div.nav', btn('', '+', () => A.cmd('zoom', .6), tr('Zoom in')), btn('', '−', () => A.cmd('zoom', 1.7), tr('Zoom out')), icon(D.map, 'Whole island', () => A.cmd('whole')))),
     h('div', h('div.ghead', h('div', h('span.c8', tr('Choose a car')), btn('', tr('Tune'), tune)), turnEl), cars, h('div.osm', tr('Map © OpenStreetMap contributors')))), tagEl)
   const keys = h('div', { id: 'keys' }, icon(D.flag, 'Goals', () => { A.cmd('hold', true); A.cmd('goals') }), icon(D.back, 'Back on the road', () => A.cmd('recover')), icon(D.cam, 'Change the camera', () => A.cmd('cam')), icon(D.map, 'Island map', openMap), icon(D.pause, 'Pause', () => A.cmd('pause', true))); keys.children[0].classList.add('fr'); keys.children[3].classList.add('fr')
   root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); root.append(...keepS.map(o => o.s)); if (act?.matches?.('input') && root.contains(act)) act.focus(); sizes(cars); refresh(); show(); if (ed_ && draft) editor()

@@ -3,25 +3,27 @@ import { S, emit } from './state.js'
 import { store, me, sessionLost, C } from './conta.js'
 export { store }
 export const N = { on: false, id: 0, name: C.user || store.get('volta.nome') || '', room: roomOf(), at: '', peers: new Map(), scope: '-', car: 0 }
-let ws = null, wait = 1000, tries = 1, wanted = false, lastSend = 0, seq = 0, ping = 0
+let ws = null, as = '', wait = 1000, tries = 1, wanted = false, lastSend = 0, seq = 0, ping = 0
 
 function roomOf() { return (new URLSearchParams(location.search).get('sala') || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) }
 export const roomLink = r => location.origin + '/' + (r ? '?sala=' + r : '')
 export const cleanName = s => s.normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16)
 
-export function join(name) { N.name = C.user || cleanName(name); store.set('volta.nome', N.name); wanted = true; if (ws && ws.readyState === 1) ws.send(JSON.stringify(['n', N.name])); else open() }
+export function join(name) { N.name = C.user || cleanName(name); store.set('volta.nome', N.name); wanted = true; if (!ws) return open(); if (as === N.name + me()) return; wait = 100; ws.close() } // o servidor confirma o nome ao entrar
+/** O nome esta livre? Sem rede, deixa-se jogar; o servidor volta a ver quando houver ligacao. */
+export async function nameFree(n) { if (C.user) return true; try { const r = await fetch('/api/nome?nome=' + encodeURIComponent(cleanName(n)), { headers: { 'x-jogador': me() }, signal: AbortSignal.timeout(5000) }); return !r.ok || (await r.json()).livre !== false } catch { return true } }
 export function setRoom(r) { N.room = r; globalThis.history.replaceState(null, '', r ? '?sala=' + r : '/'); tries = 1; wait = 300; if (ws) ws.close(); else open() }
 function open() {
   if (!wanted || ws) return; clearInterval(ping)
   const room = N.room ? 'p-' + N.room : 'ilha-' + tries, q = new URLSearchParams({ sala: room, nome: N.name, carro: N.car })
-  const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws?${q}`)
+  const s = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws?${q}`, ['volta', me()]); as = N.name + me()
   s.onopen = () => { ping = setInterval(() => s.readyState === 1 && s.send('p'), 25000) }
   s.onmessage = e => { if (e.data !== 'o') got(JSON.parse(e.data)) }
   s.onclose = () => { if (ws !== s) return; ws = null; N.on = false; N.peers.clear(); emit('net'); setTimeout(open, wait); wait = Math.min(30000, wait * 1.7) }
 }
 function got(m) {
   const [k, id] = m
-  if (k === 'w') { N.on = true; N.id = id; wait = 1000; N.peers.clear(); for (const [i, n, c] of m[2]) add(i, n, c); lastSend = 0; emit('net') }
+  if (k === 'w') { N.on = true; N.id = id; wait = 1000; N.peers.clear(); for (const [i, n, c] of m[2]) add(i, n, c); lastSend = 0; if (m[3]) N.name = m[3]; emit('net') }
   else if (k === 'full') { if (!N.room) tries++; wait = N.room ? 15000 : 100; emit('toast', N.room ? 'Esta sala está cheia.' : '') }
   else if (k === 'j') { add(id, m[2], m[3]); emit('net'); emit('joined', m[2]) }
   else if (k === 'l') { N.peers.delete(id); emit('net') }

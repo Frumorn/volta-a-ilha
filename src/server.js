@@ -11,6 +11,9 @@ const RALLY = ['funchal', 'santo', 'palheiro', 'santo', 'palheiro', 'santana', '
 const json = (o, status = 200) => Response.json(o, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
 const cleanName = s => String(s ?? '').normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Anónimo'
 const cleanStage = s => String(s ?? '').normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 28)
+/** Forma de comparar nomes: maiusculas, acentos, espacos e pontuacao nao os tornam diferentes. */
+const fold = s => { const l = String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase(); return l.replace(/[^\p{L}\p{N}]/gu, '') || l.trim() }
+const GUEST = 'Convidado', NOONE = new Set(['convidado', 'anonimo'])
 const carId = s => String(s).replace(/[^a-z0-9]/g, '').slice(0, 12)
 const car = c => Math.max(0, Math.min(9, c | 0))
 
@@ -21,7 +24,10 @@ export default {
       if (req.headers.get('upgrade') !== 'websocket') return json({ erro: 'websocket' }, 426)
       if (new URL(req.headers.get('origin') || 'http://x').host !== u.host) return json({ erro: 'origem' }, 403)
       const room = u.searchParams.get('sala') || ''; if (!/^(p-[a-z0-9-]{1,24}|ilha-\d{1,2})$/.test(room)) return json({ erro: 'sala' }, 400)
-      return env.ROOM.get(env.ROOM.idFromName(room)).fetch(req)
+      // o nome que os outros veem e decidido aqui: a chave vem no subprotocolo, para nao ficar no endereco
+      const token = (req.headers.get('sec-websocket-protocol') || '').split(',')[1]?.trim() || '', nome = u.searchParams.get('nome'), b = env.BOARD.get(env.BOARD.idFromName('tempos'))
+      let r = TOKEN.test(token) ? await b.as(await hash(token), token[0] === 's' && token.length === 33, 'nameFor', nome) : null; if (!r || r.erro) r = await b.nameFor('', nome); u.searchParams.set('nome', r.name)
+      return env.ROOM.get(env.ROOM.idFromName(room)).fetch(new Request(u, req))
     }
     if (!u.pathname.startsWith('/api/')) return json({ erro: 'nao existe' }, 404)
     const board = env.BOARD.get(env.BOARD.idFromName('tempos')), ip = req.headers.get('cf-connecting-ip') || ''
@@ -33,6 +39,7 @@ export default {
         const text = await req.text(); if (text.length > 1000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } if (!b || typeof b !== 'object') return json({ erro: 'pedido' }, 400)
         return out(await board.account(b, TOKEN.test(who) ? await hash(who) : '', who.length === 33, await hash('ip' + ip)))
       }
+      if (req.method === 'GET' && u.pathname === '/api/nome') { const n = u.searchParams.get('nome') || '', r = TOKEN.test(who) ? await as(who, 'nameFor', n) : null; return json({ livre: (r && !r.erro ? r : await board.nameFor('', n)).free }) }
       if (u.pathname === '/api/save') { // progresso da conta, comprimido no browser
         if (req.method === 'GET') { const r = await as(who, 'load'); return r.erro ? out(r) : new Response(r.data, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-rev': String(r.rev) } }) }
         if (req.method === 'PUT') { if (+(req.headers.get('content-length') || 1e9) > SAVE) return json({ erro: 'tamanho' }, 413); const b = await req.arrayBuffer(); if (!b.byteLength || b.byteLength > SAVE) return json({ erro: 'tamanho' }, 413); const r = await as(who, 'store', +req.headers.get('x-rev') || 0, b); return r.velho ? json(r, 409) : out(r) }
@@ -73,19 +80,18 @@ const newCode = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => '
 export class Room extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.pos = new Map(); ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('p', 'o')) }
   async fetch(req) {
-    const u = new URL(req.url), [client, ws] = Object.values(new WebSocketPair()), all = this.ctx.getWebSockets()
-    if (all.length >= MAX) { ws.accept(); ws.send('["full"]'); ws.close(1013, 'cheia'); return new Response(null, { status: 101, webSocket: client }) }
+    const u = new URL(req.url), [client, ws] = Object.values(new WebSocketPair()), all = this.ctx.getWebSockets(), headers = req.headers.get('sec-websocket-protocol') ? { 'sec-websocket-protocol': 'volta' } : {}
+    if (all.length >= MAX) { ws.accept(); ws.send('["full"]'); ws.close(1013, 'cheia'); return new Response(null, { status: 101, headers, webSocket: client }) }
     this.ctx.acceptWebSocket(ws); const used = new Set(), list = []
     for (const o of all) { const a = o.deserializeAttachment(); if (a) { used.add(a.id); list.push([a.id, a.name, a.car]) } }
     let id; do id = 1 + Math.floor(Math.random() * 60000); while (used.has(id))
     const me = { id, name: cleanName(u.searchParams.get('nome')), car: car(u.searchParams.get('carro')) }; ws.serializeAttachment(me)
-    ws.send(JSON.stringify(['w', id, list])); this.all(ws, JSON.stringify(['j', id, me.name, me.car])); return new Response(null, { status: 101, webSocket: client })
+    ws.send(JSON.stringify(['w', id, list, me.name])); this.all(ws, JSON.stringify(['j', id, me.name, me.car])); return new Response(null, { status: 101, headers, webSocket: client })
   }
   all(from, msg) { for (const o of this.ctx.getWebSockets()) if (o !== from) try { o.send(msg) } catch {} }
   webSocketMessage(ws, raw) {
     if (typeof raw !== 'string' || raw.length > 400) return ws.close(1009, 'mensagem'); let m; try { m = JSON.parse(raw) } catch { return } if (!Array.isArray(m)) return
     const a = ws.deserializeAttachment(); if (!a) return
-    if (m[0] === 'n') { const p = this.pos.get(a.id), now = Date.now(); if (p && now - (p.named || 0) < 2000) return; a.name = cleanName(m[1]); ws.serializeAttachment(a); if (p) p.named = now; return this.all(ws, JSON.stringify(['n', a.id, a.name])) }
     if (m[0] !== 's' || m.length !== 13 || typeof m[2] !== 'string' || (m[2] !== '-' && m[2] !== 'livre' && !isKey(m[2]))) return
     for (let i = 0; i < 13; i++) if (i !== 0 && i !== 2 && !(typeof m[i] === 'number' && Math.abs(m[i]) < 1e12)) return
     const now = Date.now(), p = this.pos.get(a.id) || { n: 0, last: 0, budget: 30 }; p.budget = Math.min(30, p.budget + (now - p.last) / 1000 * 15) - 1; p.last = now; if (p.budget < 0) { this.pos.set(a.id, p); return }
@@ -107,7 +113,18 @@ export class Board extends DurableObject {
     // com conta, o nome publico e o utilizador: acerta o que ficou gravado com outro nome
     for (const a of this.sql.exec('SELECT uid, shown FROM accounts WHERE name <> shown').toArray()) this.rename(a.uid, a.shown)
   }
-  rename(uid, name) { this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); this.sql.exec('UPDATE stages SET by = ? WHERE uid = ? AND by <> ?', name, uid, name); this.sql.exec('UPDATE accounts SET name = ? WHERE uid = ? AND name <> ?', name, uid, name) }
+  /** Nomes ocupados: os das contas e os de quem, sem conta, tem tempos ou etapas guardados. */
+  names() {
+    if (this.own) return this.own; const m = this.own = new Map(), at = n => { const f = fold(n); if (!f || NOONE.has(f)) return {}; let o = m.get(f); if (!o) m.set(f, o = { acc: new Set(), g: new Set() }); return o }
+    for (const r of this.sql.exec('SELECT uid, shown FROM accounts')) at(r.shown).acc?.add(r.uid)
+    for (const r of this.sql.exec('SELECT DISTINCT uid, name FROM times UNION SELECT DISTINCT uid, by FROM stages')) at(r.name).g?.add(r.uid); return m
+  }
+  taken(uid, name) { const o = this.names().get(fold(name)); return !!o && (o.acc.size ? !o.acc.has(uid) : !o.g.has(uid)) }
+  /** O nome com que este jogador aparece: com conta, o dela; sem conta, o que pediu, se nao for de outro. */
+  nameFor(uid, asked) { const a = uid && this.one('SELECT shown FROM accounts WHERE uid = ?', uid); if (a) return { name: a.shown, free: true }; const n = cleanName(asked), t = this.taken(uid, n); return { name: t ? GUEST : n, free: !t } }
+  /** Quem nao tem conta e gravou com este nome fica com ele. */
+  claim(uid, name) { if (!this.names().get(fold(name))?.g.has(uid)) this.own = null }
+  rename(uid, name) { this.own = null; this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); this.sql.exec('UPDATE stages SET by = ? WHERE uid = ? AND by <> ?', name, uid, name); this.sql.exec('UPDATE accounts SET name = ? WHERE uid = ? AND name <> ?', name, uid, name) }
   one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0] }
 
   // ---------- contas ----------
@@ -128,9 +145,9 @@ export class Board extends DurableObject {
     const shown = String(b.user ?? '').trim(), user = shown.toLowerCase(), okUser = /^[a-z0-9._-]{3,16}$/.test(user), okKey = k => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k), slow = { erro: 'tentativas' }, bad = { erro: 'credenciais' }
     if (b.op === 'criar') {
       if (!okUser || !okKey(b.key)) return { erro: 'pedido' }; const uid = session ? null : this.who(token, false); if (!uid) return { erro: 'sessao' }
-      if (this.one('SELECT 1 FROM accounts WHERE user = ?', user)) return { erro: 'ocupado' }; if (!this.allow('c:' + ip, 5, 36e5)) return slow
+      if (this.one('SELECT 1 FROM accounts WHERE user = ?', user)) return { erro: 'ocupado' }; if (NOONE.has(fold(shown)) || this.taken(uid, shown)) return { erro: 'ocupado' }; if (!this.allow('c:' + ip, 5, 36e5)) return slow
       const salt = hex(16), code = newCode(), pass = await digest(salt + b.key), ch = await digest(salt + plain(code))
-      if (this.one('SELECT 1 FROM accounts WHERE user = ? OR uid = ?', user, uid)) return { erro: 'ocupado' }
+      if (this.one('SELECT 1 FROM accounts WHERE user = ? OR uid = ?', user, uid) || this.taken(uid, shown)) return { erro: 'ocupado' }
       this.sql.exec('INSERT INTO accounts VALUES(?, ?, ?, ?, ?, ?, ?, ?)', user, shown, uid, '', salt, pass, ch, Date.now()); this.rename(uid, shown); return { token: await this.open(uid), user: shown, name: shown, code }
     }
     if (b.op === 'entrar' || b.op === 'recuperar') {
@@ -148,7 +165,7 @@ export class Board extends DurableObject {
   /** Muda a palavra-passe, fecha as outras sessoes e devolve um codigo de recuperacao novo. */
   async newPass(a, key, keep) { const salt = hex(16), code = newCode(), pass = await digest(salt + key), ch = await digest(salt + plain(code)); this.sql.exec('UPDATE accounts SET salt = ?, pass = ?, code = ? WHERE user = ?', salt, pass, ch, a.user); this.sql.exec('DELETE FROM sessions WHERE uid = ? AND token <> ?', a.uid, keep); return code }
   /** Passa para a conta os tempos feitos neste computador antes de entrar. */
-  merge(from, to, name) {
+  merge(from, to, name) { this.own = null
     this.ctx.storage.transactionSync(() => {
       for (const r of this.sql.exec('SELECT * FROM times WHERE uid = ?', from).toArray()) { const old = this.mine(r.key, to); if (!old || r.t < old.t) this.sql.exec('INSERT OR REPLACE INTO times VALUES(?, ?, ?, ?, ?, ?, ?, ?)', r.key, to, name, r.car, r.t, r.pen, r.wx, r.at) }
       this.sql.exec('DELETE FROM times WHERE uid = ?', from); this.sql.exec('UPDATE stages SET uid = ?, by = ? WHERE uid = ?', to, name, from); this.sql.exec('UPDATE ghosts SET uid = ? WHERE uid = ?', to, from); this.sql.exec('UPDATE OR IGNORE log SET uid = ? WHERE uid = ?', to, from); this.sql.exec('DELETE FROM log WHERE uid = ?', from); this.sql.exec('DELETE FROM rally WHERE uid = ?', from)
@@ -169,13 +186,13 @@ export class Board extends DurableObject {
     const name = cleanStage(b.nome), p = b.p, len = +b.len; if (!name || !Array.isArray(p) || p.length < 2 || p.length > 12 || !p.every(q => Array.isArray(q) && q.length === 2 && q[0] >= 0 && q[0] <= 57344 && q[1] >= -27648 && q[1] <= 0)) return { erro: 'pedido' }
     const P = p.map(q => [Math.round(q[0]), Math.round(q[1])]); let line = 0; for (let i = 1; i < P.length; i++) line += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (!(len >= 300 && len <= 80000 && len > line * .9)) return { erro: 'pedido' }
     const pts = JSON.stringify(P), id = 'c-' + (await digest(pts)).slice(0, 10), old = this.one('SELECT id, name FROM stages WHERE id = ?', id); if (old) return { id, n: old.name, p: P, old: 1 }
-    if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages VALUES(?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, cleanName(b.autor), Date.now()); return { id, n: name, p: P }
+    if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages VALUES(?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, this.nameFor(uid, b.autor).name, Date.now()); this.own = null; return { id, n: name, p: P }
   }
   /** So quem a fez, e so enquanto mais ninguem la tiver tempo. */
   dropStage(uid, id) {
     const s = this.one('SELECT uid FROM stages WHERE id = ?', id); if (!s || s.uid !== uid) return { erro: 'pedido' }; const K = [id + '-c', id + '-c-inv']; if (this.one('SELECT 1 FROM times WHERE key IN (?, ?) AND uid <> ? LIMIT 1', ...K, uid)) return { erro: 'usada' }; this.wipeStage(id); return { ok: true }
   }
-  wipeStage(id) { const K = [id + '-c', id + '-c-inv']; for (const t of ['times', 'ghosts', 'runs']) this.sql.exec(`DELETE FROM ${t} WHERE key IN (?, ?)`, ...K); return { apagadas: this.sql.exec('DELETE FROM stages WHERE id = ?', id).rowsWritten } }
+  wipeStage(id) { this.own = null; const K = [id + '-c', id + '-c-inv']; for (const t of ['times', 'ghosts', 'runs']) this.sql.exec(`DELETE FROM ${t} WHERE key IN (?, ?)`, ...K); return { apagadas: this.sql.exec('DELETE FROM stages WHERE id = ?', id).rowsWritten } }
 
   // ---------- tempos ----------
   top(key, uid, n = 50) { return this.sql.exec('SELECT uid, name, car, t, wx, at FROM times WHERE key = ? ORDER BY t, at LIMIT ?', key, n).toArray().map(({ uid: id, ...r }) => ({ ...r, me: id === uid ? 1 : 0 })) }
@@ -196,7 +213,7 @@ export class Board extends DurableObject {
   finish(uid, b) {
     const r = this.sql.exec('SELECT * FROM runs WHERE id = ? AND uid = ?', String(b.run), uid).toArray()[0]; if (!r) return { erro: 'partida desconhecida' }; this.sql.exec('DELETE FROM runs WHERE id = ?', r.id)
     const t = b.t, now = Date.now(), pen = Math.max(0, Math.min(600, +b.pen || 0)); if (typeof t !== 'number' || !(t > this.metres(r.key) / 42) || t > 7200 || t - pen > (now - r.at) / 1000 + 2) return { erro: 'tempo impossivel' }
-    const name = this.one('SELECT shown FROM accounts WHERE uid = ?', uid)?.shown || cleanName(b.nome), better = this.put(r.key, uid, name, b, t, pen, now), n = b.rali | 0; let rally = null
+    const { name } = this.nameFor(uid, b.nome), better = this.put(r.key, uid, name, b, t, pen, now), n = b.rali | 0; let rally = null
     this.sql.exec('INSERT OR IGNORE INTO log VALUES(?, ?, ?, ?, ?, ?)', uid, now, r.key, carId(b.carro), Math.round(t * 1000) / 1000, n >= 1 && n <= 15 ? n : 0)
     // o rali soma os trocos que o servidor viu acabar, um a um e pela ordem; se faltar algum, nao conta
     if (n >= 1 && n <= 15 && r.key === RALLY[n - 1] + '-full') {
@@ -204,10 +221,10 @@ export class Board extends DurableObject {
       if (!ok) this.sql.exec('DELETE FROM rally WHERE uid = ?', uid); else this.sql.exec('INSERT OR REPLACE INTO rally VALUES(?, ?, ?, ?, ?)', uid, n, total, pens, now)
       rally = { ok, n }; if (ok && n === 15) { this.sql.exec('DELETE FROM rally WHERE uid = ?', uid); rally.better = this.put('rally', uid, name, b, total, pens, now); rally.top = this.top('rally', uid); rally.mine = this.mine('rally', uid) }
     }
-    this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); if (Math.random() < .02) this.sql.exec('DELETE FROM runs WHERE at < ?', now - 864e5)
+    this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); this.claim(uid, name); if (Math.random() < .02) this.sql.exec('DELETE FROM runs WHERE at < ?', now - 864e5)
     return { key: r.key, better, rally, top: this.top(r.key, uid), mine: this.mine(r.key, uid) }
   }
   /** Guarda o tempo se for o melhor do jogador nesta tabela. */
   put(key, uid, name, b, t, pen, now) { const old = this.mine(key, uid); if (old && t >= old.t) return false; this.sql.exec('INSERT OR REPLACE INTO times VALUES(?, ?, ?, ?, ?, ?, ?, ?)', key, uid, name, carId(b.carro), Math.round(t * 1000) / 1000, pen, ['clear', 'mist', 'rain'].includes(b.wx) ? b.wx : 'real', now); return true }
-  erase(name, key) { const c = key ? this.sql.exec('DELETE FROM times WHERE name = ? AND key = ?', name, key) : this.sql.exec('DELETE FROM times WHERE name = ?', name); return { apagados: c.rowsWritten } }
+  erase(name, key) { this.own = null; const c = key ? this.sql.exec('DELETE FROM times WHERE name = ? AND key = ?', name, key) : this.sql.exec('DELETE FROM times WHERE name = ?', name); return { apagados: c.rowsWritten } }
 }
