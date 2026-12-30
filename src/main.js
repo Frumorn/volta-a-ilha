@@ -24,13 +24,15 @@ let rz; function resize() { clearTimeout(rz); const f = document.activeElement; 
 const str = (f, ...a) => { const p = a.map(x => M.stringToNewUTF8(x)); f(...p); p.forEach(x => M._free(x)) }
 const cmd = (c, ...a) => { if (M) str(M._webCmd, c, JSON.stringify(a)) }
 const A = {
-  cmd, begin(c, ...a) { sound(); cmd('netback', gapBehind(0)); cmd(c, ...a) }, resume() { U.close(); cmd('pause', false) }, controls: U.controls, volume(v) { M?._webVolume(v) }, insets: () => act, progress: () => Math.min(1, prog.net * .45 + prog.eng * .55), voice: l => voices(l)?.name || '',
-  set(k, v) { S.set[k] = v; if (k === 'vol') A.volume(v); if (k === 'car') N.car = +v; cmd('set', k, v) }, driveTo(x, z) { S.mode = 'run'; cmd('hold', false); cmd('netback', gapBehind(1)); cmd('goto', x, z) }, snap(report) { shot = { report } },
+  cmd, begin(c, ...a) { sound(); hour(); cmd('netback', gapBehind(0)); cmd(c, ...a) }, resume() { U.close(); hour(); cmd('pause', false) }, controls: U.controls, volume(v) { M?._webVolume(v) }, insets: () => act, progress: () => Math.min(1, prog.net * .45 + prog.eng * .55), voice: l => voices(l)?.name || '',
+  set(k, v) { S.set[k] = v; if (k === 'vol') A.volume(v); if (k === 'car') N.car = +v; if (k === 'tod') hour(); cmd('set', k, v) }, driveTo(x, z) { S.mode = 'run'; cmd('hold', false); cmd('netback', gapBehind(1)); cmd('goto', x, z) }, snap(report) { shot = { report } },
   /** Pede um percurso ao motor, que responde pela ordem dos pedidos. */
   route(pts, f) { asked.push(f); cmd('route', pts) },
   fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {}) }
 }
 let shot = null, asked = [], line = [], slide = [0, 0]
+/** Hora da ilha no ciclo dia-noite: sai do relogio, para ser a mesma em todos os computadores. 17 minutos de dia, 7 de noite. */
+const hour = () => { const m = Date.now() / 6e4 % 24; cmd('hour', m < 17 ? 6 + m * 15 / 17 : (21 + (m - 17) * 9 / 7) % 24) }
 /** Vai buscar o percurso do recordista enquanto a etapa carrega. */
 async function ghost(key) {
   if (!N.on || S.set.gho === 'off' || S.set.gho === 'own') return

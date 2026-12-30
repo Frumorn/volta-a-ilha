@@ -46,7 +46,7 @@ API int webRing() { return RN; }
 static int state = 0; static double last = 0, err = 0; static float buf[20];
 API int webInit(const char* save) { EmscriptenWebGLContextAttributes a; emscripten_webgl_init_context_attributes(&a); a.majorVersion = 2; a.alpha = false; a.depth = false; a.stencil = false; a.antialias = false; a.preserveDrawingBuffer = false; a.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE; auto c = emscripten_webgl_create_context("#gl", &a); if (c <= 0) return 0; emscripten_webgl_make_context_current(c);
     try { engineBoot(save); engineGl(); } catch (std::exception& e) { platLog(std::string("ERRO ") + e.what()); deliver(); return 0; } platLog("GPU " + gfx.info); return 1; }
-API void webConf(double period, float lo, float hi) { gfx.period = period; gfx.lo = lo; gfx.hi = hi; gfx.scale = std::min(hi, std::max(lo, gfx.scale)); }
+API void webConf(double period, float lo, float hi) { gfx.period = period; bool ch = gfx.lo != lo || gfx.hi != hi; gfx.lo = lo; gfx.hi = hi; if (ch) gfx.rescale(); }
 /** Devolve -1 se falhou, 0 enquanto carrega e 1 quando ha jogo. */
 API int webFrame(int w, int h) { if (state < 0) return state; if (w != gfx.W || h != gfx.H) engineSize(w, h);
     double t = nowMs(), dt = last ? t - last : gfx.period; last = t; double P = gfx.period * gfx.skip, n = std::max(1.0, std::round(dt / P)), q = n * P, use = dt; if (dt < 200 && std::fabs(dt + err - q) < P * .45) { err += dt - q; use = q; if (std::fabs(err) > P * .5) { use += err; err = 0; } } else err = 0; // tempo certinho com o ecra: sem tremer
