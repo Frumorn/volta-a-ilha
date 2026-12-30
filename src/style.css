@@ -3,7 +3,7 @@
 html,body{height:100%;overflow:hidden;background:var(--night);color:var(--paper);touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
 body{font:400 1.5rem B,system-ui,sans-serif;position:fixed;inset:0}
 #gl,#hud,#pad,#map canvas,#shade,#ui,#names{position:absolute;inset:0;width:100%;height:100%}
-#gl{outline:0}#shade{background:#1c040c;opacity:0;pointer-events:none}#hud,#names,#ui{pointer-events:none}#names{overflow:hidden}
+#gl{outline:0;cursor:grab;touch-action:none}#gl.drag{cursor:grabbing}.nav{display:flex;flex-direction:column;align-items:flex-end;gap:.4rem;margin-top:.8rem}#menu .nav button{width:4.4rem;height:4.4rem;background:#4c0c24e0;font:600 2.4rem BC;color:#fff7e9;display:grid;place-items:center;padding:0}#menu .nav button:hover{background:var(--wine2)}#shade{background:#1c040c;opacity:0;pointer-events:none}#hud,#names,#ui{pointer-events:none}#names{overflow:hidden}
 #pad{display:none}#ui>*{pointer-events:auto}.off{display:none!important}
 button,input,select{font:inherit;color:inherit;border:0;border-radius:0;background:none}button{cursor:pointer}
 :focus-visible{outline:.3rem solid #fff;outline-offset:-.3rem}.sheet :focus-visible,.name :focus-visible{outline-color:var(--wine)}
