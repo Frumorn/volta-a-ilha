@@ -74,8 +74,8 @@ function icon(c, g, f) {
 const RW = [3.4, 3, 2.6, 1.8, 2.2, 1.9, 1.4, 1, 1, .8], RC = ['#ffd21f', '#ffd21f', '#ffb45c', '#ffd98a', '#fff7e9', '#fff7e9', '#fff7e9', '#fff7e9', '#e9dcc4', '#c9ab84']
 function arrow(c, x, y, a, k, col = '#ff3b30') { c.save(); c.translate(x, y); c.rotate(a); c.scale(k, k); c.beginPath(); c.moveTo(0, -13); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.fillStyle = col; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke(); c.restore() }
 const BLUE = '#3aa0ff'
-/** Barreiras vistas de cima: um traco as riscas do eixo para a berma, nunca mais curto do que min pixeis. */
-function marks(c, L, sx, sz, s, u, min = 9) { for (const [k, w, col] of [[0, 5.5, '#33081a'], [0, 3.6, '#fff'], [1, 3.6, '#ff2f3d']]) { c.beginPath(); for (const [x, z, a] of L) { const n = Math.max(3 * s, min * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n; c.moveTo(sx(x), sz(z)); c.lineTo(sx(x) + dx, sz(z) + dz) } c.setLineDash(k ? [2.6 * u, 2.6 * u] : []); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = w * u; c.stroke() } c.setLineDash([]) }
+/** Barreiras vistas de cima: um traco as riscas do eixo para a berma (as livres, ao centro), nunca mais curto do que min pixeis. */
+function marks(c, L, sx, sz, s, u, min = 9) { for (const [k, w, col] of [[0, 5.5, '#33081a'], [0, 3.6, '#fff'], [1, 3.6, '#ff2f3d']]) { c.beginPath(); for (const [x, z, a, y] of L) { const n = Math.max(3 * s, (y === undefined ? min : min * .6) * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n, f = y === undefined ? 0 : .5; c.moveTo(sx(x) - dx * f, sz(z) - dz * f); c.lineTo(sx(x) + dx * (1 - f), sz(z) + dz * (1 - f)) } c.setLineDash(k ? [2.6 * u, 2.6 * u] : []); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = w * u; c.stroke() } c.setLineDash([]) }
 export const mini = {
   L: [], ox: 0, oz: 0, k: '',
   fit() { const e = $('mini'); if (e) { this.c = fit(e, 92 * S.u, 92 * S.u); this.k = '' } },
@@ -86,7 +86,7 @@ export const mini = {
     for (let r = 9; r >= 0; r--) if (this.L[r]) { c.globalAlpha = r > 7 ? .5 : 1; c.strokeStyle = RC[r]; c.lineWidth = RW[r] * 5.1; c.stroke(this.L[r]) } c.globalAlpha = 1
     if (S.route) { c.save(); c.translate(S.route.x - this.ox, S.route.z - this.oz); c.lineJoin = 'round'; c.strokeStyle = '#ff5a1e'; c.lineWidth = 26; c.stroke(S.route.p); c.restore() }
     const spot = (a, b, col, rad) => { const dx = a - x, dz = b - z, m = Math.min(1, 225 / Math.max(1, Math.hypot(dx, dz))); for (const [q, f] of [[rad * 1.4, '#fff'], [rad, col]]) { c.fillStyle = f; c.beginPath(); c.arc(x - this.ox + dx * m, z - this.oz + dz * m, q, 0, 7); c.fill() } }
-    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14]) && !S.course) spot(v[14], v[15], C.acc, 21); if (S.route) spot(S.route.ex, S.route.ez, '#ffd21f', 21); if (S.course && bars.length) marks(c, bars.filter(b => !b.down).map(b => b.road), q => q - this.ox, q => q - this.oz, 1, 7); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
+    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14]) && !S.course) spot(v[14], v[15], C.acc, 21); if (S.route) spot(S.route.ex, S.route.ez, '#ffd21f', 21); if (S.course && bars.length) marks(c, bars.map(b => b.road), q => q - this.ox, q => q - this.oz, 1, 7); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
   }
 }
 /** Linha do percurso, em metros da ilha. */

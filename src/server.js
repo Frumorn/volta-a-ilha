@@ -46,7 +46,7 @@ export default {
       }
       if (u.pathname === '/api/etapas') {
         if (req.method === 'GET') return out(TOKEN.test(who) ? await as(who, 'myStages') : await board.stages(''))
-        if (req.method === 'POST') { const text = await req.text(); if (text.length > 4000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar)) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
+        if (req.method === 'POST') { const text = await req.text(); if (text.length > 8000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar)) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
         if (req.method === 'DELETE' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.wipeStage(u.searchParams.get('id') || ''))
       }
       if (req.method === 'POST' && (u.pathname === '/api/start' || u.pathname === '/api/finish')) {
@@ -169,9 +169,9 @@ export class Board extends DurableObject {
   async makeStage(uid, b) {
     const name = cleanStage(b.nome), p = b.p, len = +b.len; if (!name || !Array.isArray(p) || p.length < 2 || p.length > 12 || !p.every(q => Array.isArray(q) && q.length === 2 && q[0] >= 0 && q[0] <= 57344 && q[1] >= -27648 && q[1] <= 0)) return { erro: 'pedido' }
     const P = p.map(q => [Math.round(q[0]), Math.round(q[1])]); let line = 0; for (let i = 1; i < P.length; i++) line += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (!(len >= 300 && len <= 80000 && len > line * .9)) return { erro: 'pedido' }
-    // obstaculos: ate 20, cada um com uma barreira ou tres (chicane), [x, z, rumo]. Os mesmos pontos com outros obstaculos sao outra etapa
-    const o = b.o ?? []; if (!Array.isArray(o) || o.length > 20 || !o.every(q => Array.isArray(q) && (q.length === 1 || q.length === 3) && q.every(r => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite) && r[0] >= 0 && r[0] <= 57344 && r[1] >= -27648 && r[1] <= 0 && Math.abs(r[2]) <= 3.2))) return { erro: 'pedido' }
-    const O = o.map(q => q.map(([x, z, a]) => [+x.toFixed(1), +z.toFixed(1), +a.toFixed(3)])), obs = JSON.stringify(O)
+    // obstaculos: ate 60, cada um com uma barreira ou tres (chicane), [x, z, rumo], ou uma livre, [x, z, rumo, altura]. Os mesmos pontos com outros obstaculos sao outra etapa
+    const o = b.o ?? []; if (!Array.isArray(o) || o.length > 60 || !o.every(q => Array.isArray(q) && (q.length === 1 || q.length === 3) && q.every(r => Array.isArray(r) && (r.length === 3 || r.length === 4 && q.length === 1 && r[3] > -20 && r[3] < 1900) && r.every(Number.isFinite) && r[0] >= 0 && r[0] <= 57344 && r[1] >= -27648 && r[1] <= 0 && Math.abs(r[2]) <= 3.2))) return { erro: 'pedido' }
+    const O = o.map(q => q.map(([x, z, a, y]) => y === undefined ? [+x.toFixed(1), +z.toFixed(1), +a.toFixed(3)] : [+x.toFixed(2), +z.toFixed(2), +a.toFixed(3), +y.toFixed(1)])), obs = JSON.stringify(O)
     const pts = JSON.stringify(P), id = 'c-' + (await digest(pts + (O.length ? obs : ''))).slice(0, 10), old = this.one('SELECT id, name FROM stages WHERE id = ?', id); if (old) return { id, n: old.name, p: P, old: 1 }
     if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages(id, name, pts, len, uid, by, at, obs) VALUES(?, ?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, cleanName(b.autor), Date.now(), obs); return { id, n: name, p: P }
   }

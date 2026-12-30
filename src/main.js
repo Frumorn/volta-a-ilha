@@ -30,7 +30,7 @@ const A = {
   route(pts, f) { asked.push(f); cmd('route', pts) },
   fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {}) }
 }
-let shot = null, asked = [], line = [], bump = 0
+let shot = null, asked = [], line = [], slide = [0, 0]
 /** Vai buscar o percurso do recordista enquanto a etapa carrega. */
 async function ghost(key) {
   if (!N.on || S.set.gho === 'off' || S.set.gho === 'own') return
@@ -42,14 +42,14 @@ const gapBehind = k => N.peers.size ? ([...N.peers.keys()].filter(i => i < N.id)
 let realWas = ''; function real() { if (!M || !S.ready) return; const recs = {}; if (N.on) for (const L of [U.recs, U.ownRecs]) for (const k in L) recs[k] = L[k][1]; const s = JSON.stringify([N.on, recs]); if (s !== realWas) { realWas = s; cmd('real', N.on, recs) } }
 on('net', () => { if (N.on) { U.loadRecs(); U.loadOwn() } real(); if (S.mode === 'menu') U.refresh() }); on('recs', real)
 const onUi = {
-  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.course = d.course || 0; S.ghost = ''; O.start(d.course ? S.obs : null); if (!S.look) ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
+  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.course = d.course || 0; S.ghost = ''; O.start(d.course ? S.obs : null); O.forget(); if (!S.look) ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
   ready() { S.ready = true; if (S.mode === 'boot') S.mode = 'menu'; emit('ready'); U.show(); U.loadRecs(true); real(); idle() }, error() { U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) },
   route(d) { asked.shift()?.(d, line) }, load(d) { asked = []; S.load = d; S.mode = 'load'; S.route = null; S.course = 0; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else if (S.look) return cmd('pause', true); else { S.mode = 'run'; S.free = d.free } U.show(); if (S.look && d.s === 'menu') U.lookDone() },
   pause(d) { if (S.look) { if (d.on) cmd('photo', 1); return } if (d.on) { S.pause = d; S.mode = 'pause'; U.paused() } else if (S.mode === 'pause') { S.mode = 'run'; U.close() } U.show() },
   begin(d) { if (S.look) return; S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key) },
   finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = d.rally ? 'real' : S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail'; U.loadRecs(true); if (r?.better && r.mine.rank === 1 && d.g?.length > 9) sendGhost(d.key, d.g).catch(() => {}) }, () => { S.online = 'fail' }).then(U.paintOnline) },
-  result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { if (S.look && d.on) { cmd('orbit', 0, 2000); cmd('pzoom', 100) } S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
-  flash(d) { let b = d.b || ''; if (d.a?.[0] === '+' && performance.now() < bump) b = tr('You hit a barrier'); if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
+  result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { if (S.look && d.on) { cmd('orbit', 0, 2000); cmd('pzoom', 100); if (O.hand.on) cmd('pzoom', .65) } S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
+  flash(d) { let b = d.b || ''; if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
 }
 const names = new Map()
 const hooks = {
@@ -81,7 +81,8 @@ function frame() {
   if (M._webFrame(gl.width, gl.height) < 0) return
   if (shot) { const s = shot; shot = null; photo(s) } if (!S.ready) { prog.eng = M._webProgress() / 100; U.tick(); return }
   const n = M._webHudN(), p = M._webHud() >> 2; if (n === 20 || (m === 'menu' && n === 3)) v.set(M.HEAPF32.subarray(p, p + 20))
-  if (m === 'run' && S.course && n === 20 && O.check(v[10], v[11], v[12])) { bump = performance.now() + 1500; cmd('recover'); pad.buzz(120) } // o motor para o carro e soma a penalizacao dele, por isso o tempo conta na mesma
+  if (m === 'run' && S.course && O.bars.length) { const hit = O.solid(M); if (hit > 1.5) pad.buzz(Math.min(160, 20 * hit)) }
+  if (m === 'photo' && S.look && O.hand.on) { const k = O.perPixel() * innerHeight * .012; O.pan(M, (K('ArrowRight', 'KeyD') - K('ArrowLeft', 'KeyA')) * k + slide[0], (K('ArrowUp', 'KeyW') - K('ArrowDown', 'KeyS')) * k + slide[1]); slide = [0, 0]; if (O.hand.at) O.point(...O.hand.at) }
   if (m === 'menu' || m === 'load') U.tick(); else if (n === 20) { D.tickHud(); if (S.free || S.course) D.mini.tick(); const f = M._webFade(), o = +$('shade').style.opacity || 0; if (Math.abs(f - o) > .004) $('shade').style.opacity = o + (f - o) * .2 }
   if (live && N.on && m !== 'replay') { const q = M._webMe() >> 2, me = M.HEAPF32.slice(q, q + 10); if (me[0]) send(me, m === 'run' && Math.abs(me[6]) > .3) }
 }
@@ -102,6 +103,7 @@ function goBack() { if (S.mode === 'photo' || S.mode === 'replay') return U.leav
 const DRIVE = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyB'])
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.ctrlKey || e.metaKey || e.altKey) { if (e.code === 'Escape') goBack(); return } const c = e.code, run = S.mode === 'run'
+  if (S.look && O.hand.on && S.mode === 'photo') { if (c === 'KeyQ' || c === 'KeyE') return U.turn(c === 'KeyQ' ? 1 : -1); if (c === 'KeyZ') return U.undo(); if (DRIVE.has(c)) { e.preventDefault(); down.add(c); return } }
   if (run && DRIVE.has(c)) { e.preventDefault(); down.add(c); if (!e.repeat) touchMode(false); return } if (e.repeat) return
   if (c === 'KeyM') { const s = S.set; if (s.vol > 0) { mute = s.vol; A.set('vol', 0) } else A.set('vol', mute || .8); return }
   if (run) { const f = { KeyR: () => cmd('recover'), KeyC: () => cmd('cam'), KeyP: () => cmd('pause', true), Escape: () => cmd('pause', true), Tab: U.openMap }[c]; if (f) { e.preventDefault(); touchMode(false); f() } }
@@ -114,8 +116,9 @@ pad.buzz = n => { try { navigator.vibrate?.(n) } catch {} }
 // a ilha do menu e o modo foto: arrastar, tocar, dois dedos ou a roda do rato
 const F = new Map(); let moved = 0
 gl.addEventListener('pointerdown', e => { gl.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); if (F.size > 1) moved = 999; else { moved = 0; if (S.mode === 'menu') cmd('touch') } })
-gl.addEventListener('pointermove', e => { const p = F.get(e.pointerId); if (!p) return; const ph = S.mode === 'photo', gap = () => { const [a, b] = [...F.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, g0 = F.size > 1 ? gap() : 0, dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (!ph && S.mode !== 'menu') return; if (F.size > 1) return cmd(ph ? 'pzoom' : 'zoom', g0 / Math.max(1, gap())); moved += Math.abs(dx) + Math.abs(dy); if (ph) cmd('orbit', dx / S.u, dy / S.u); else if (moved > 8 * S.u) cmd('drag', dx / S.u, dy / S.u) })
-for (const t of ['pointerup', 'pointercancel']) gl.addEventListener(t, e => { const one = F.size === 1; F.delete(e.pointerId); if (t === 'pointerup' && one && S.mode === 'menu' && moved <= 8 * S.u) cmd('tap', e.clientX / S.u, e.clientY / S.u) })
+gl.addEventListener('pointermove', e => { const p = F.get(e.pointerId); if (!p) return; const ph = S.mode === 'photo', gap = () => { const [a, b] = [...F.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) }, g0 = F.size > 1 ? gap() : 0, dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; if (!ph && S.mode !== 'menu') return; if (ph && S.look && O.hand.on && F.size === 1) { moved += Math.abs(dx) + Math.abs(dy); if (moved > 8 * S.u) { const k = O.perPixel(); slide[0] -= dx * k; slide[1] += dy * k } return } if (F.size > 1) return cmd(ph ? 'pzoom' : 'zoom', g0 / Math.max(1, gap())); moved += Math.abs(dx) + Math.abs(dy); if (ph) cmd('orbit', dx / S.u, dy / S.u); else if (moved > 8 * S.u) cmd('drag', dx / S.u, dy / S.u) })
+for (const t of ['pointerup', 'pointercancel']) gl.addEventListener(t, e => { const one = F.size === 1; F.delete(e.pointerId); if (t === 'pointerup' && one && S.mode === 'photo' && S.look && O.hand.on && moved <= 8 * S.u) U.put(e.clientX / innerWidth, e.clientY / innerHeight, e.pointerType === 'mouse'); if (t === 'pointerup' && one && S.mode === 'menu' && moved <= 8 * S.u) cmd('tap', e.clientX / S.u, e.clientY / S.u) })
+gl.addEventListener('pointermove', e => { if (O.hand.on && e.pointerType === 'mouse') O.hand.at = [e.clientX / innerWidth, e.clientY / innerHeight] }); gl.addEventListener('pointerleave', () => { O.hand.at = O.hand.ghost = O.hand.over = null })
 gl.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(e.deltaY * .0012); if (S.mode === 'menu') cmd('zoom', f); else if (S.mode === 'photo') cmd('pzoom', f) }, { passive: false })
 
 // ---------- som e voz ----------
