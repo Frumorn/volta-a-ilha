@@ -60,7 +60,7 @@ function players() {
 /** O nome e a conta de quem joga, a parte da lista de jogadores. */
 function myProfile() {
   open('profile', 520, b => {
-    b.append(title('Profile'), h('div.pl', h('span', N.name || '…'), h('small', tr('Your name')), btn('.sm', tr('Change name'), rename)), h('div.pl', h('span', C.user || tr('No account')), h('small', C.user ? tr('Account') : tr('Play on several computers')), accBtn('.sm')))
+    b.append(title('Profile'), C.user ? '' : h('div.pl', h('span', N.name || '…'), h('small', tr('Your name')), btn('.sm', tr('Change name'), rename)), h('div.pl', h('span', C.user || tr('No account')), h('small', C.user ? tr('Account') : tr('Play on several computers')), accBtn('.sm')))
     const g = btn('.go', tr('Close'), () => pop()); g.style.marginTop = '1.2rem'; b.append(g)
   })
 }
@@ -106,15 +106,15 @@ function account(view) {
   const now = (k, l) => field(k, l, { type: 'password', autocomplete: 'current-password' }), fresh = l => [field('pass', l, { type: 'password', autocomplete: 'new-password', minLength: 8 }), field('again', 'Repeat the password', { type: 'password', autocomplete: 'new-password' })]
   /** Mostra o codigo de recuperacao; so se sai pelo botao. */
   const code = (c, next) => { const o = stack.find(o => o.kind === 'conta'); o.back = () => {}; o.s.querySelector('.sheet>div:last-child').replaceChildren(title('Keep this code'), para('It is the only way to get the account back if you forget the password. It is shown only once.'), h('p.code', c), row(btn('.go.alt', tr('Copy'), async () => { try { await navigator.clipboard.writeText(c); toast(tr('Code copied')) } catch {} }), btn('.go', tr('I have kept it'), next))) }
-  const done = () => { close('conta'); accLine(); if (stack.some(o => o.kind === 'profile')) { close('profile'); myProfile() } who() }
+  const done = () => { close('conta'); accLine(); if (entered()) join(C.user); if (stack.some(o => o.kind === 'profile')) { close('profile'); myProfile() } who() }
   if (view === 'conta') open('conta', 460, b => { const e = h('p.err'); b.append(h('h2', tr('Account: %s', C.user)), para('Your times, history, settings and progress go with you to any computer where you sign in.'), h('div.col', btn('.go.alt', tr('Change password'), () => account('mudar')), btn('.go.alt', tr('Sign out'), async ev => { const s = ev.currentTarget; s.disabled = true; try { await logout() } catch (x) { s.disabled = false; e.textContent = why(x) } }), btn('.go', tr('Close'), () => close('conta'))), e) })
   else if (view === 'criar') form('Create account', 'Create account', [para('The times you already have in this browser stay in the account.'), user(), fresh('Password (8 characters or more)')], [['I already have an account', 'entrar']], async () => code(await register(F.user.value, F.pass.value, N.name || F.user.value), done))
   else if (view === 'recuperar') form('Forgot the password', 'Change password', [para('Use the recovery code you were given when you created the account.'), user(), field('code', 'Recovery code', { autocomplete: 'off', maxLength: 24 }), fresh('New password (8 characters or more)')], [['Go back', 'entrar']], async () => code(await login(F.user.value, F.pass.value, false, F.code.value), finishLogin))
   else if (view === 'mudar') form('Change password', 'Change password', [para('The other computers have to sign in again.'), now('old', 'Current password'), fresh('New password (8 characters or more)')], [['Go back', 'conta']], async () => code(await change(F.old.value, F.pass.value), done))
   else { const j = h('input', { type: 'checkbox' }); form('Sign in', 'Sign in', [user(), now('pass', 'Password'), !C.user && h('label.chk', j, tr('Bring the times made in this browser into the account'))], [['Create account', 'criar'], ['Forgot the password', 'recuperar']].slice(C.user ? 1 : 0), async () => { await login(F.user.value, F.pass.value, j.checked); finishLogin() }) }
 }
-const accText = () => C.user ? tr('Account: %s', C.user) : tr('Already have an account?'), accBtn = cl => btn(cl, tr(C.user && !C.lost ? 'Manage' : 'Sign in'), () => account(C.user && !C.lost ? 'conta' : 'entrar'))
-const accLine = () => nameBox?.querySelector('.acc').replaceChildren(accText(), accBtn('.lnk'))
+const accText = () => C.user ? tr('Account: %s', C.user) : tr('Already have an account?'), accBtn = cl => btn(cl, tr(C.user && !C.lost ? 'Manage account' : 'Sign in'), () => account(C.user && !C.lost ? 'conta' : 'entrar'))
+const accLine = () => { if (!nameBox) return; const u = C.user; nameBox.querySelector('.acc').replaceChildren(u ? '' : accText(), accBtn('.lnk')); nameBox.classList.toggle('in_', !!u); nameBox.querySelector('.asme b').textContent = u; if (u) nameBox.querySelector('#nome').value = u }
 on('session', () => { toast(tr(WHY.sessao)); accLine() })
 
 /** desenho pequeno do carro, a partir do id */
@@ -214,7 +214,7 @@ function loadTick() { // o traco usa pixeis do ecra (non-scaling-stroke), por is
 /** Pede o nome enquanto a ilha carrega. */
 export function askName(done) {
   const i = h('input.field', { id: 'nome', value: N.name, maxLength: 16, autocomplete: 'nickname', spellcheck: false }), g = h('button.go', tr('Play')); let sent = false
-  nameBox = h('form.name', { onsubmit(e) { e.preventDefault(); if (!i.value.trim()) return i.focus(); sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('label', { htmlFor: 'nome' }, tr('Your name')), i, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); nameBox.append(h('div.acc')); accLine(); root.append(nameBox); if (!S.touch) (N.name ? g : i).focus()
+  nameBox = h('form.name', { onsubmit(e) { e.preventDefault(); if (!i.value.trim()) return i.focus(); sent = true; done(i.value); g.disabled = !S.ready; upd() } }, h('div.asme', tr('Playing as'), h('b')), h('label', { htmlFor: 'nome' }, tr('Your name')), i, g, h('small', tr('Other players see this name, and it appears next to your stage times.'))); nameBox.append(h('div.acc')); accLine(); root.append(nameBox); if (!S.touch) (N.name ? g : i).focus()
   const upd = () => { if (!nameBox) return; if (sent && !S.ready) g.textContent = tr('Loading %s', Math.round(A.progress() * 100) + ' %'); if (sent && S.ready) { nameBox.remove(); nameBox = null; clearInterval(iv); show() } }, iv = setInterval(upd, 200); on('ready', upd)
 }
 export const entered = () => !nameBox

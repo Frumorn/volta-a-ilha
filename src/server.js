@@ -104,7 +104,10 @@ export class Board extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.sql = ctx.storage.sql; this.hits = new Map(); this.sql.exec('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, uid TEXT, key TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS times(key TEXT, uid TEXT, name TEXT, car TEXT, t REAL, pen REAL, wx TEXT, at INTEGER, PRIMARY KEY(key, uid)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS ghosts(key TEXT PRIMARY KEY, uid TEXT, t REAL, data BLOB); CREATE TABLE IF NOT EXISTS rally(uid TEXT PRIMARY KEY, n INTEGER, t REAL, pen REAL, at INTEGER) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS best ON times(key, t); CREATE TABLE IF NOT EXISTS log(uid TEXT, at INTEGER, key TEXT, car TEXT, t REAL, rally INTEGER, PRIMARY KEY(uid, at)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS stages(id TEXT PRIMARY KEY, name TEXT, pts TEXT, len REAL, uid TEXT, by TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS accounts(user TEXT PRIMARY KEY, shown TEXT, uid TEXT UNIQUE, name TEXT, salt TEXT, pass TEXT, code TEXT, at INTEGER); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid TEXT, at INTEGER) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS saves(uid TEXT PRIMARY KEY, rev INTEGER, data BLOB, at INTEGER); CREATE TABLE IF NOT EXISTS tries(k TEXT PRIMARY KEY, n INTEGER, till INTEGER) WITHOUT ROWID;')
     // quem ja tinha tempos antes de haver historico entra com o melhor de cada etapa
     if (!ctx.storage.kv.get('historico')) { this.sql.exec("INSERT OR IGNORE INTO log SELECT uid, at, key, car, t, 0 FROM times WHERE key <> 'rally'"); ctx.storage.kv.put('historico', 1) }
+    // com conta, o nome publico e o utilizador: acerta o que ficou gravado com outro nome
+    for (const a of this.sql.exec('SELECT uid, shown FROM accounts WHERE name <> shown').toArray()) this.rename(a.uid, a.shown)
   }
+  rename(uid, name) { this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); this.sql.exec('UPDATE stages SET by = ? WHERE uid = ? AND by <> ?', name, uid, name); this.sql.exec('UPDATE accounts SET name = ? WHERE uid = ? AND name <> ?', name, uid, name) }
   one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0] }
 
   // ---------- contas ----------
@@ -128,7 +131,7 @@ export class Board extends DurableObject {
       if (this.one('SELECT 1 FROM accounts WHERE user = ?', user)) return { erro: 'ocupado' }; if (!this.allow('c:' + ip, 5, 36e5)) return slow
       const salt = hex(16), code = newCode(), pass = await digest(salt + b.key), ch = await digest(salt + plain(code))
       if (this.one('SELECT 1 FROM accounts WHERE user = ? OR uid = ?', user, uid)) return { erro: 'ocupado' }
-      this.sql.exec('INSERT INTO accounts VALUES(?, ?, ?, ?, ?, ?, ?, ?)', user, shown, uid, cleanName(b.nome), salt, pass, ch, Date.now()); return { token: await this.open(uid), user: shown, name: cleanName(b.nome), code }
+      this.sql.exec('INSERT INTO accounts VALUES(?, ?, ?, ?, ?, ?, ?, ?)', user, shown, uid, '', salt, pass, ch, Date.now()); this.rename(uid, shown); return { token: await this.open(uid), user: shown, name: shown, code }
     }
     if (b.op === 'entrar' || b.op === 'recuperar') {
       if (!okUser || !okKey(b.key)) return bad; if (!this.allow('i:' + ip, 40, 9e5) || !this.allow(`p:${ip}:${user}`, 8, 9e5) || !this.allow('u:' + user, 100, 9e5)) return slow
@@ -193,7 +196,7 @@ export class Board extends DurableObject {
   finish(uid, b) {
     const r = this.sql.exec('SELECT * FROM runs WHERE id = ? AND uid = ?', String(b.run), uid).toArray()[0]; if (!r) return { erro: 'partida desconhecida' }; this.sql.exec('DELETE FROM runs WHERE id = ?', r.id)
     const t = b.t, now = Date.now(), pen = Math.max(0, Math.min(600, +b.pen || 0)); if (typeof t !== 'number' || !(t > this.metres(r.key) / 42) || t > 7200 || t - pen > (now - r.at) / 1000 + 2) return { erro: 'tempo impossivel' }
-    const name = cleanName(b.nome), better = this.put(r.key, uid, name, b, t, pen, now), n = b.rali | 0; let rally = null
+    const name = this.one('SELECT shown FROM accounts WHERE uid = ?', uid)?.shown || cleanName(b.nome), better = this.put(r.key, uid, name, b, t, pen, now), n = b.rali | 0; let rally = null
     this.sql.exec('INSERT OR IGNORE INTO log VALUES(?, ?, ?, ?, ?, ?)', uid, now, r.key, carId(b.carro), Math.round(t * 1000) / 1000, n >= 1 && n <= 15 ? n : 0)
     // o rali soma os trocos que o servidor viu acabar, um a um e pela ordem; se faltar algum, nao conta
     if (n >= 1 && n <= 15 && r.key === RALLY[n - 1] + '-full') {
@@ -201,7 +204,7 @@ export class Board extends DurableObject {
       if (!ok) this.sql.exec('DELETE FROM rally WHERE uid = ?', uid); else this.sql.exec('INSERT OR REPLACE INTO rally VALUES(?, ?, ?, ?, ?)', uid, n, total, pens, now)
       rally = { ok, n }; if (ok && n === 15) { this.sql.exec('DELETE FROM rally WHERE uid = ?', uid); rally.better = this.put('rally', uid, name, b, total, pens, now); rally.top = this.top('rally', uid); rally.mine = this.mine('rally', uid) }
     }
-    this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); this.sql.exec('UPDATE accounts SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); if (Math.random() < .02) this.sql.exec('DELETE FROM runs WHERE at < ?', now - 864e5)
+    this.sql.exec('UPDATE times SET name = ? WHERE uid = ? AND name <> ?', name, uid, name); if (Math.random() < .02) this.sql.exec('DELETE FROM runs WHERE at < ?', now - 864e5)
     return { key: r.key, better, rally, top: this.top(r.key, uid), mine: this.mine(r.key, uid) }
   }
   /** Guarda o tempo se for o melhor do jogador nesta tabela. */

@@ -1,15 +1,15 @@
 // Online: quem anda na ilha e os tempos das etapas. Sem rede, o jogo segue na mesma.
 import { S, emit } from './state.js'
-import { store, me, sessionLost } from './conta.js'
+import { store, me, sessionLost, C } from './conta.js'
 export { store }
-export const N = { on: false, id: 0, name: store.get('volta.nome') || '', room: roomOf(), at: '', peers: new Map(), scope: '-', car: 0 }
+export const N = { on: false, id: 0, name: C.user || store.get('volta.nome') || '', room: roomOf(), at: '', peers: new Map(), scope: '-', car: 0 }
 let ws = null, wait = 1000, tries = 1, wanted = false, lastSend = 0, seq = 0, ping = 0
 
 function roomOf() { return (new URLSearchParams(location.search).get('sala') || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) }
 export const roomLink = r => location.origin + '/' + (r ? '?sala=' + r : '')
 export const cleanName = s => s.normalize('NFC').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16)
 
-export function join(name) { N.name = cleanName(name); store.set('volta.nome', N.name); wanted = true; if (ws && ws.readyState === 1) ws.send(JSON.stringify(['n', N.name])); else open() }
+export function join(name) { N.name = C.user || cleanName(name); store.set('volta.nome', N.name); wanted = true; if (ws && ws.readyState === 1) ws.send(JSON.stringify(['n', N.name])); else open() }
 export function setRoom(r) { N.room = r; globalThis.history.replaceState(null, '', r ? '?sala=' + r : '/'); tries = 1; wait = 300; if (ws) ws.close(); else open() }
 function open() {
   if (!wanted || ws) return; clearInterval(ping)
