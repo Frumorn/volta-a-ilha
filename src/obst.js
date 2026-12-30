@@ -1,4 +1,4 @@
-// Obstaculos das etapas dos jogadores. O motor nao os conhece: aqui guardam-se, desenham-se na cena dele e ve-se se o carro lhes toca.
+// Obstaculos das etapas dos jogadores: aqui guardam-se e desenham-se na cena do motor. As paredes sao dele: recebe-as no comando "bars" e trata dos choques na fisica do carro.
 // Um obstaculo e uma lista de barreiras [x, z, rumo]: uma so (barreira) ou tres desencontradas (chicane). Cada uma tapa a metade direita da estrada, vista nesse rumo.
 // As que se poem a mao na vista real sao [x, z, rumo, altura]: ficam exatamente ali, com tres metros.
 import { S } from './state.js'
@@ -27,8 +27,14 @@ export const middle = o => o[o.length >> 1]
 export const keep = (O, L) => O.filter(o => { const [x, z, , y] = middle(o), p = along(L, x, z); if (y !== undefined) return p.d < ROAM && [0, L.length - 2].every(i => Math.hypot(L[i] - x, L[i + 1] - z) > CLEAR); return p.d < 3 && p.s >= EDGE && p.s <= p.len - EDGE })
 
 // ---------- estradas: altura e meia largura, do mesmo ficheiro que o motor usa ----------
-let raw = null, R = null
+let raw = null, R = null, fixes = null, send = () => {}
+/** Como falar com o motor: o comando bars poe as paredes, heights pede as alturas que ele corrigiu, put muda o carro de sitio (so em modo foto). */
+export const wire = f => { send = f }
+/** Alturas que o motor acertou nos cruzamentos, em pares [ponto, altura]. */
+export const heights = a => { fixes = a; fix() }
+const fix = () => { if (!R || !fixes) return; for (let i = 0; i < fixes.length; i += 2) R.y[fixes[i]] = fixes[i + 1]; fixes = null }
 export const roads = b => { raw = b }
+const load = () => { R = decode(); fix() }
 function decode() { // quatro series (x, z, altura, meia largura) em passos de 5 cm: diferencas em varint, duplas nas tres primeiras
   const D = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), h = Array.from({ length: 7 }, (_, i) => D.getInt32(i * 4, true)), t = 28 + h[2] + h[1] * 8, last = []; let n = 0
   for (let i = 0; i < h[0]; i++) last.push(n += D.getUint16(t + i * 3, true) + 1)
@@ -42,7 +48,7 @@ function decode() { // quatro series (x, z, altura, meia largura) em passos de 5
 }
 /** Altura e meia largura da estrada em (x, z) com este rumo (o rumo distingue as que passam por cima ou por baixo). */
 export function ground(x, z, a) {
-  if (!R) { if (!raw) return null; R = decode() } const { x: X, z: Z, y: Y, w, stop } = R, sx = Math.sin(a), sz = Math.cos(a); let best = null, bd = 6
+  if (!R) { if (!raw) return null; load() } const { x: X, z: Z, y: Y, w, stop } = R, sx = Math.sin(a), sz = Math.cos(a); let best = null, bd = 6
   for (let i = 0; i < X.length - 1; i++) {
     if (Math.abs(X[i] - x) > 20 || Math.abs(Z[i] - z) > 20 || stop[i]) continue; const dx = X[i + 1] - X[i], dz = Z[i + 1] - Z[i], n = Math.hypot(dx, dz); if (!n || Math.abs(dx * sx + dz * sz) < n * .8) continue
     const f = Math.max(0, Math.min(1, ((x - X[i]) * dx + (z - Z[i]) * dz) / (n * n))), d = Math.hypot(x - X[i] - dx * f, z - Z[i] - dz * f); if (d < bd) { bd = d; best = { y: Y[i] + (Y[i + 1] - Y[i]) * f, w: w[i] } }
@@ -53,7 +59,7 @@ export function ground(x, z, a) {
 /** Estrada mais perto de (x, z), em qualquer rumo, a uma altura parecida com y: altura, meia largura e distancia ao eixo. */
 let patch = { x: 1e9, z: 0, L: [] }
 export function nearRoad(x, z, y) {
-  if (!R) { if (!raw) return null; R = decode() } const { x: X, z: Z, y: Y, w, stop } = R
+  if (!R) { if (!raw) return null; load() } const { x: X, z: Z, y: Y, w, stop } = R
   if (Math.hypot(x - patch.x, z - patch.z) > 80) { patch = { x, z, L: [] }; for (let i = 0; i < X.length - 1; i++) if (!stop[i] && Math.abs(X[i] - x) < 130 && Math.abs(Z[i] - z) < 130) patch.L.push(i) }
   let best = null; for (const i of patch.L) {
     const dx = X[i + 1] - X[i], dz = Z[i + 1] - Z[i], n = dx * dx + dz * dz; if (!n) continue; const f = Math.max(0, Math.min(1, ((x - X[i]) * dx + (z - Z[i]) * dz) / n)), h = Y[i] + (Y[i + 1] - Y[i]) * f; if (Math.abs(h - y) > 15) continue
@@ -63,56 +69,14 @@ export function nearRoad(x, z, y) {
 }
 
 // ---------- em jogo ----------
-export let bars = []; let was = null
+export let bars = []
 /** Poe de pe as barreiras de uma etapa; sem lista, tira-as. As livres [x, z, rumo, altura] ficam onde estao; as outras encostam-se a direita do eixo. */
 export function start(list) {
-  was = null; bars = (list || []).flatMap(o => o.flatMap(q => {
+  const had = bars.length; bars = (list || []).flatMap(o => o.flatMap(q => {
     const [x, z, a, y] = q, fx = Math.sin(a), fz = Math.cos(a); if (y !== undefined) return [{ o, road: q, x, z, y, fx, fz, h: FREE }]
     const g = ground(x, z, a); if (!g) return []; const h = (g.w + OUT - IN) / 2, m = IN + h; return [{ o, road: q, x: x - fz * m, z: z + fx * m, y: g.y, fx, fz, h }]
   }))
-}
-
-// ---------- o carro, dentro da memoria do motor ----------
-// O motor nao tem funcao para empurrar o carro. Procura-se o objeto dele pela forma: [.., ref, ref da posicao, rumo, velocidade, deslize, rotacao], com o rumo e a posicao que o motor diz ter agora.
-// Se o motor for recompilado e a forma mudar, nao se encontra nada e as barreiras deixam de travar: nada se escreve sem confirmar.
-const REF = 0xfff90000; let mem = null, D = null, U = null, car = null, seek = 0, lost = 0, last = 0, moved = false
-export const forget = () => { car = null; seek = lost = 0; moved = false }
-/** Lugar do carro na memoria, ou null enquanto se procura (um quarto do tempo de cada quadro, e nunca mais de 150 ms). */
-export function body(M) {
-  const b = M.wasmMemory.buffer; if (b !== mem) { mem = b; D = new Float64Array(b); U = new Uint32Array(b) } const q = M._webMe() >> 2, F = M.HEAPF32, mx = F[q], my = F[q + 1], mz = F[q + 2], th = F[q + 3]
-  const good = (i, tol) => { if (U[2 * i - 1] !== REF || U[2 * i - 3] !== REF) return null; const p = U[(U[2 * i - 2] >> 2) + 4]; if (!p || p & 7 || p > b.byteLength - 24) return null; const k = p >> 3, ox = Math.round((mx - D[k]) / 256) * 256, oz = Math.round((mz - D[k + 2]) / 256) * 256; return Math.hypot(mx - D[k] - ox, mz - D[k + 2] - oz) < tol && Math.abs(D[k + 1] - my) < tol ? { i, k, ox, oz } : null }
-  if (car) { const c = good(car.i, moved ? 60 : 6); moved = false; if (c) return car = c; forget() }
-  const t = performance.now(), stop = t + Math.max(6, Math.min(150, (t - last) * .25)); last = t; if (seek < 0) return null; let i = Math.max(2, seek)
-  while (i < D.length && performance.now() < stop) for (const end = Math.min(D.length, i + 5e5); i < end; i++) if (Math.abs(D[i] - th) < .15) { const c = good(i, 4); if (c) return car = c }
-  seek = i; if (seek >= D.length) { seek = 0; if (++lost === 4) { seek = -1; console.warn('barreiras: carro nao encontrado no motor') } } return null
-}
-const K2 = 1.9, BOUNCE = .15, GRIP = .35 // raio de giracao ao quadrado, ressalto e atrito contra a parede
-/** Sobreposicao de dois retangulos no chao (centro, frente fx fz, meio comprimento l, meia largura w): para onde e quanto sai o primeiro. */
-export function overlap(a, b) {
-  const dx = a.x - b.x, dz = a.z - b.z; let best = null
-  for (const q of [b, a]) for (const [ux, uz] of [[q.fx, q.fz], [-q.fz, q.fx]]) { const r = o => o.l * Math.abs(o.fx * ux + o.fz * uz) + o.w * Math.abs(o.fx * uz - o.fz * ux), c = dx * ux + dz * uz, d = r(a) + r(b) - Math.abs(c); if (d <= 0) return null; if (!best || d < best.d - 1e-6) best = { d, x: c < 0 ? -ux : ux, z: c < 0 ? -uz : uz } }
-  return best
-}
-const corners = o => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([i, j]) => [o.x + o.fx * o.l * i - o.fz * o.w * j, o.z + o.fz * o.l * i + o.fx * o.w * j]), inside = (o, [x, z]) => Math.abs((x - o.x) * o.fx + (z - o.z) * o.fz) < o.l + .02 && Math.abs(-(x - o.x) * o.fz + (z - o.z) * o.fx) < o.w + .02
-/** Choque do carro c {x, z, fx, fz, l, w, vx, vz, r} com as paredes: tira-o de dentro e muda-lhe a velocidade e a rotacao. Devolve a forca da pancada, -1 se nao tocou. */
-export function collide(c, walls) {
-  let hit = -1; for (let n = 0; n < 6; n++) {
-    let any = false; for (const b of walls) {
-      const m = overlap(c, b); if (!m) continue; any = true; const P = [...corners(c).filter(q => inside(b, q)), ...corners(b).filter(q => inside(c, q))], k = P.length || 1, tx = P.reduce((s, q) => s + q[0] - c.x, 0) / k, tz = P.reduce((s, q) => s + q[1] - c.z, 0) / k; c.x += m.x * (m.d + .005); c.z += m.z * (m.d + .005)
-      const kick = (nx, nz, f) => { const t = tz * nx - tx * nz, j = f(c.vx * nx + c.vz * nz + c.r * t, 1 + t * t / K2); c.vx += j * nx; c.vz += j * nz; c.r += j * t / K2; return j }
-      const j = kick(m.x, m.z, (v, e) => v < 0 ? -(1 + BOUNCE) * v / e : 0); hit = Math.max(hit, j); if (j > 0) kick(-m.z, m.x, (v, e) => Math.max(-GRIP * j, Math.min(GRIP * j, -v / e)))
-    }
-    if (!any) break
-  }
-  return hit
-}
-/** Paredes a serio: chama-se depois de cada quadro. Devolve a forca da pancada. */
-export function solid(M) {
-  const c = body(M); if (!c) { was = null; return 0 } const { i, k, ox, oz } = c, x = D[k] + ox, z = D[k + 2] + oz, y = D[k + 1], p = was && Math.hypot(x - was[0], z - was[1]) < 8 ? was : [x, z]; was = [x, z]
-  const near = bars.filter(b => Math.hypot(b.x - x, b.z - z) < 14 && Math.abs(b.y - y) < 4).map(b => ({ x: b.x, z: b.z, fx: b.fx, fz: b.fz, l: DEEP, w: b.h })); if (!near.length) return 0
-  const h = D[i], fx = Math.sin(h), fz = Math.cos(h), o = { fx, fz, l: 2, w: .88 }, n = Math.max(1, Math.ceil(Math.hypot(x - p[0], z - p[1]) / .3)); let s = 1; for (; s <= n; s++) { o.x = p[0] + (x - p[0]) * s / n; o.z = p[1] + (z - p[1]) * s / n; if (near.some(b => overlap(o, b))) break } if (s > n) return 0 // pelo caminho, para nao saltar por cima de nada
-  const v = D[i + 1], l = D[i + 2]; o.vx = fx * v - fz * l; o.vz = fz * v + fx * l; o.r = -D[i + 3]; const hit = collide(o, near) // no motor, o deslize e para a direita e a rotacao conta ao contrario do rumo
-  D[k] = o.x - ox; D[k + 2] = o.z - oz; D[i + 1] = o.vx * fx + o.vz * fz; D[i + 2] = -o.vx * fz + o.vz * fx; D[i + 3] = Math.max(-4, Math.min(4, -o.r)); was = [o.x, o.z]; moved = true; return Math.max(0, hit)
+  if (had || bars.length) send('bars', ...bars.flatMap(b => [b.x, b.z, b.y, b.fx, b.fz, b.h]))
 }
 
 // ---------- por barreiras a mao, na vista real ----------
@@ -135,9 +99,9 @@ export const free = () => { const { x, z, y } = hand.ghost, a = Math.atan2(Math.
 export const perPixel = () => 2 * Math.max(5, camera()[1] - hand.home[2]) / (G.p[5] * innerHeight || 1)
 /** Desliza a vista: a camara segue o carro, por isso e ele que anda (right e up em metros, no sentido do ecra). */
 export function pan(M, right, up) {
-  const c = body(M); if (!c) return; if (hand.car && !right && !up) return; const V = G.v, n = Math.hypot(V[1], V[9]) || 1; hand.car ||= [D[c.k] + c.ox, D[c.k + 2] + c.oz]; const m = Math.hypot(V[0], V[8]) || 1, H = hand.home; let x = D[c.k] + c.ox + V[0] / m * right + V[1] / n * up, z = D[c.k + 2] + c.oz + V[8] / m * right + V[9] / n * up
+  if (hand.car && !right && !up) return; if (!hand.car) { const q = M._webMe() >> 2, F = M.HEAPF32; if (!F[q]) return; hand.car = [F[q], F[q + 2]]; hand.pos = hand.car } const V = G.v, n = Math.hypot(V[1], V[9]) || 1, m = Math.hypot(V[0], V[8]) || 1, H = hand.home; let x = hand.pos[0] + V[0] / m * right + V[1] / n * up, z = hand.pos[1] + V[8] / m * right + V[9] / n * up
   const d = Math.hypot(x - H[0], z - H[1]); if (d > ROAM) { x = H[0] + (x - H[0]) * ROAM / d; z = H[1] + (z - H[1]) * ROAM / d } const g = nearRoad(x, z, H[2]); if (g) H[2] = g.y
-  D[c.k] = x - c.ox; D[c.k + 2] = z - c.oz; D[c.k + 1] = H[2] + .6; moved = true
+  hand.pos = [x, z]; send('put', x, H[2] + .6, z)
 }
 
 // ---------- desenho em 3D, dentro da cena do motor ----------

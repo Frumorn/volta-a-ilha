@@ -31,7 +31,7 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 - Etapas dos jogadores: marcam-se no mapa a partida, a chegada e, se for preciso, pontos de passagem (12 no máximo). O jogo escolhe as estradas, de 500 m a 60 km. Ficam visíveis para todos e também se fazem nos dois sentidos, sem trânsito nem repetição.
 - Cada etapa da lista tem uma imagem vista de cima; tocar nela abre o mapa grande. No mapa, «Vista real» mostra qualquer ponto do percurso de cima, no próprio jogo.
 - Ao criar uma etapa podem pôr-se até 60 obstáculos. No mapa, barreiras (tapam meia estrada) e chicanes (três barreiras desencontradas). Na «Vista real», barreiras à mão, uma a uma, em qualquer estrada ou rotunda até 160 m do sítio aberto: clicar põe ou tira, Q e E rodam, WASD ou arrastar move a vista. São paredes: o carro bate e fica, sem penalização. Os mesmos pontos com outros obstáculos são outra etapa, com tempos próprios.
-- O motor não tem função para empurrar o carro. `src/obst.js` encontra o objeto do carro na memória do WebAssembly e muda-lhe a posição e a velocidade. Se o motor for recompilado e a forma desse objeto mudar, aparece «carro nao encontrado no motor» na consola e as barreiras deixam de travar: é preciso rever `body` e `solid`.
+- As paredes são do motor: a página manda-as no comando `bars` e ele trata dos choques na física do carro (`wallHit` em `game_src.js`). O comando `heights` devolve as alturas de estrada que o motor corrige nos cruzamentos, para as barreiras assentarem no chão.
 - Cada jogador cria até 20 etapas por dia e só apaga as suas; com a etapa vão os tempos dela. O administrador apaga qualquer uma: `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/etapas?id=ID"` (os `id` estão em `/api/etapas`).
 - O rali completo tem uma tabela própria. O servidor soma os 15 troços que viu acabar, pela ordem.
 - O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
@@ -50,7 +50,7 @@ Este repositório só tem o site. Para recompilar, estes ficheiros têm de estar
 | `src/web.cpp` | liga o motor ao browser: ficheiros, texturas, som, eventos |
 | `src/main.js` | arranque, ciclo, teclado, comando, voz, fotografias |
 | `src/ui.js`, `src/draw.js`, `src/style.css` | menus, mostradores, mapas e polegares |
-| `src/obst.js` | obstáculos das etapas: pôr, desenhar na cena do motor e travar o carro |
+| `src/obst.js` | obstáculos das etapas: pôr, desenhar na cena do motor e mandar-lhe as paredes |
 | `src/conta.js` | conta, sessão e progresso guardado |
 | `src/net.js`, `src/server.js` | jogadores e tempos, no browser e na Cloudflare |
 | `pack.py` | junta e comprime os dados, textos (de `Lang.kt`) e letras |

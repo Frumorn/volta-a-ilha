@@ -59,7 +59,7 @@ export default {
       if (req.method === 'POST' && (u.pathname === '/api/start' || u.pathname === '/api/finish')) {
         const text = await req.text(); if (text.length > 1000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) }
         if (!b || typeof b !== 'object') return json({ erro: 'pedido' }, 400)
-        const t = who || String(b.uid); return out(u.pathname === '/api/start' ? await as(t, 'start', String(b.key), ip) : await as(t, 'finish', b))
+        const t = who || String(b.uid); return out(u.pathname === '/api/start' ? await as(t, 'start', String(b.key), ip, b.obs | 0) : await as(t, 'finish', b))
       }
       // apagar um tempo ou um nome improprio: DELETE /api/times?nome=... com o cabecalho x-chave igual ao segredo ADMIN_KEY
       if (req.method === 'DELETE' && u.pathname === '/api/times' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.erase(u.searchParams.get('nome') || '', u.searchParams.get('key')))
@@ -209,8 +209,9 @@ export class Board extends DurableObject {
   /** So o dono do recorde pode guardar o percurso dele, e so serve enquanto for recorde. */
   keepGhost(uid, key, data) { const f = this.first(key); if (!f || f.uid !== uid) return { ok: false }; this.sql.exec('INSERT OR REPLACE INTO ghosts VALUES(?, ?, ?, ?)', key, uid, f.t, data); return { ok: true } }
   ghost(key) { const f = this.first(key), g = f && this.sql.exec('SELECT * FROM ghosts WHERE key = ?', key).toArray()[0]; return g && g.uid === f.uid && g.t === f.t ? { data: g.data } : null }
-  start(uid, key, ip) {
-    if (!this.metres(key)) return { erro: 'etapa' }; const now = Date.now(), min = Math.floor(now / 60000), k = ip + ':' + min, n = (this.hits.get(k) || 0) + 1; if (this.hits.size > 5000) this.hits.clear(); this.hits.set(k, n); if (n > 40) return { erro: 'demasiados pedidos' }
+  start(uid, key, ip, obs) {
+    if (!this.metres(key)) return { erro: 'etapa' }; if (OWN.test(key) && JSON.parse(this.one('SELECT obs FROM stages WHERE id = ?', ownId(key)).obs).length !== obs) return { erro: 'obstaculos' } // uma pagina antiga, em cache, nao os poe: esse tempo nao conta
+    const now = Date.now(), min = Math.floor(now / 60000), k = ip + ':' + min, n = (this.hits.get(k) || 0) + 1; if (this.hits.size > 5000) this.hits.clear(); this.hits.set(k, n); if (n > 40) return { erro: 'demasiados pedidos' }
     const id = crypto.randomUUID(); this.sql.exec('DELETE FROM runs WHERE uid = ?', uid); this.sql.exec('INSERT INTO runs VALUES(?, ?, ?, ?)', id, uid, key, now); return { run: id }
   }
   /** O tempo tem de caber no relogio do servidor desde a partida e no que a estrada permite. */
