@@ -34,6 +34,7 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 - «Editar» abre qualquer etapa feita por um jogador (as oficiais não se editam). Quem a fez troca-a pela nova, com tempos a zero; se outros jogadores já tiverem tempos nela, ficam as duas. Quem edita a de outro grava uma cópia. No mapa, tocar num obstáculo escolhe-o para mover, rodar, alargar ou tirar.
 - «Auto gerar barreiras» fecha todas as estradas que saem do percurso (`sealAll` em `obst.js`, até 600) e assinala-as com um sinal de sentido proibido. A estrada que continua antes da partida e depois da meta fica aberta.
 - As paredes são do motor: a página manda-as no comando `bars` e ele trata dos choques na física do carro (`wallHit` em `game_src.js`). O comando `heights` devolve as alturas de estrada que o motor corrige nos cruzamentos, para as barreiras assentarem no chão.
+- O jogo faz-se todo com um comando: conduzir, menus, mapas, criar etapas e pôr barreiras. Em «Definições», «Comando» muda os botões, a vibração, a resposta da direção e a zona morta; fica guardado em cada aparelho. No Android, o Chrome não marca como «standard» os comandos que não conhece (os das consolas portáteis, por exemplo), por isso `src/comando.js` aceita qualquer um e supõe a ordem normal dos botões.
 - Cada jogador cria até 20 etapas por dia e só apaga as suas; com a etapa vão os tempos dela. O administrador apaga qualquer uma: `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/etapas?id=ID"` (os `id` estão em `/api/etapas`).
 - O rali completo tem uma tabela própria. O servidor soma os 15 troços que viu acabar, pela ordem.
 - O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
@@ -52,6 +53,7 @@ Este repositório só tem o site. Para recompilar, estes ficheiros têm de estar
 | `src/web.cpp` | liga o motor ao browser: ficheiros, texturas, som, eventos |
 | `src/main.js` | arranque, ciclo, teclado, comando, voz, fotografias |
 | `src/ui.js`, `src/draw.js`, `src/style.css` | menus, mostradores, mapas e polegares |
+| `src/comando.js` | comandos de jogo: conduzir, menus, mapas, vibração e botões à escolha |
 | `src/obst.js` | obstáculos das etapas: pôr, desenhar na cena do motor e mandar-lhe as paredes |
 | `src/conta.js` | conta, sessão e progresso guardado |
 | `src/net.js`, `src/server.js` | jogadores e tempos, no browser e na Cloudflare |
