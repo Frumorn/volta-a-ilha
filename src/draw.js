@@ -1,6 +1,7 @@
 // O que se desenha em 2D por cima do jogo: mostradores, mapas e polegares. Mesmas medidas da app Android, em unidades "u".
 import { S, tr, time } from './state.js'
 import { N, here } from './net.js'
+import { bars } from './obst.js'
 export const C = { paper: '#fff7e9', acc: '#ff8b1e', ink: '#33081a', bad: '#ff9a88', good: '#8dffb0' }
 const FONT = { c8: s => `italic 800 ${s}px BC`, c7: s => `700 ${s}px BC`, c7i: s => `italic 700 ${s}px BC`, c6: s => `600 ${s}px BC`, c6i: s => `italic 600 ${s}px BC`, b4: s => `400 ${s}px B` }
 const $ = id => document.getElementById(id), num = v => !Number.isNaN(v)
@@ -73,6 +74,8 @@ function icon(c, g, f) {
 const RW = [3.4, 3, 2.6, 1.8, 2.2, 1.9, 1.4, 1, 1, .8], RC = ['#ffd21f', '#ffd21f', '#ffb45c', '#ffd98a', '#fff7e9', '#fff7e9', '#fff7e9', '#fff7e9', '#e9dcc4', '#c9ab84']
 function arrow(c, x, y, a, k, col = '#ff3b30') { c.save(); c.translate(x, y); c.rotate(a); c.scale(k, k); c.beginPath(); c.moveTo(0, -13); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.fillStyle = col; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke(); c.restore() }
 const BLUE = '#3aa0ff'
+/** Barreiras vistas de cima: um traco as riscas do eixo para a berma, nunca mais curto do que min pixeis. */
+function marks(c, L, sx, sz, s, u, min = 9) { for (const [k, w, col] of [[0, 5.5, '#33081a'], [0, 3.6, '#fff'], [1, 3.6, '#ff2f3d']]) { c.beginPath(); for (const [x, z, a] of L) { const n = Math.max(3 * s, min * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n; c.moveTo(sx(x), sz(z)); c.lineTo(sx(x) + dx, sz(z) + dz) } c.setLineDash(k ? [2.6 * u, 2.6 * u] : []); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = w * u; c.stroke() } c.setLineDash([]) }
 export const mini = {
   L: [], ox: 0, oz: 0, k: '',
   fit() { const e = $('mini'); if (e) { this.c = fit(e, 92 * S.u, 92 * S.u); this.k = '' } },
@@ -83,12 +86,20 @@ export const mini = {
     for (let r = 9; r >= 0; r--) if (this.L[r]) { c.globalAlpha = r > 7 ? .5 : 1; c.strokeStyle = RC[r]; c.lineWidth = RW[r] * 5.1; c.stroke(this.L[r]) } c.globalAlpha = 1
     if (S.route) { c.save(); c.translate(S.route.x - this.ox, S.route.z - this.oz); c.lineJoin = 'round'; c.strokeStyle = '#ff5a1e'; c.lineWidth = 26; c.stroke(S.route.p); c.restore() }
     const spot = (a, b, col, rad) => { const dx = a - x, dz = b - z, m = Math.min(1, 225 / Math.max(1, Math.hypot(dx, dz))); for (const [q, f] of [[rad * 1.4, '#fff'], [rad, col]]) { c.fillStyle = f; c.beginPath(); c.arc(x - this.ox + dx * m, z - this.oz + dz * m, q, 0, 7); c.fill() } }
-    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14]) && !S.course) spot(v[14], v[15], C.acc, 21); if (S.route) spot(S.route.ex, S.route.ez, '#ffd21f', 21); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
+    for (const p of near) if (Math.hypot(p.x - x, p.z - z) < 4000) spot(p.x, p.z, BLUE, 19); if (num(v[14]) && !S.course) spot(v[14], v[15], C.acc, 21); if (S.route) spot(S.route.ex, S.route.ez, '#ffd21f', 21); if (S.course && bars.length) marks(c, bars.filter(b => !b.down).map(b => b.road), q => q - this.ox, q => q - this.oz, 1, 7); c.restore(); arrow(c, h, h * 1.25, 0, .62 * S.u); c.restore()
   }
 }
 /** Linha do percurso, em metros da ilha. */
-export function routePath(a) { if (a.length < 4) return null; const p = new Path2D(); for (let i = 0; i < a.length; i += 2) p[i ? 'lineTo' : 'moveTo'](a[i] - a[0], a[i + 1] - a[1]); return { p, x: a[0], z: a[1], ex: a[a.length - 2], ez: a[a.length - 1] } }
+export function routePath(a) { if (a.length < 4) return null; const p = new Path2D(); for (let i = 0; i < a.length; i += 2) p[i ? 'lineTo' : 'moveTo'](a[i] - a[0], a[i + 1] - a[1]); return { p, a, x: a[0], z: a[1], ex: a[a.length - 2], ez: a[a.length - 1] } }
+const box = a => { let q = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < a.length; i += 2) q = [Math.min(q[0], a[i]), Math.min(q[1], a[i + 1]), Math.max(q[2], a[i]), Math.max(q[3], a[i + 1])]; return q }
 const img = {}; export function mapImages(man) { for (const k of ['sea', 'land']) { img[k] = new Image(); img[k].src = '/app/' + man[k] } }
+/** Imagem pequena de uma etapa vista de cima: a ilha, o percurso e os obstaculos. */
+export async function thumb(cv, a, obs) {
+  await Promise.all([img.sea, img.land].map(q => q.decode().catch(() => {}))); const w = cv.clientWidth, h = cv.clientHeight, r = a && routePath(a); if (!w || !r) return; const c = fit(cv, w, h), u = S.u, [x0, z0, x1, z1] = box(a), s = Math.min((w - 18 * u) / Math.max(700, x1 - x0), (h - 18 * u) / Math.max(450, z1 - z0)), sx = x => (x - (x0 + x1) / 2) * s + w / 2, sz = z => (z - (z0 + z1) / 2) * s + h / 2
+  c.fillStyle = '#0d2a44'; c.fillRect(0, 0, w, h); for (const q of [img.sea, img.land]) if (q.naturalWidth) c.drawImage(q, sx(-8), sz(-27640), 57344 * s, 27648 * s)
+  c.save(); c.translate(sx(r.x), sz(r.z)); c.scale(s, s); c.lineJoin = c.lineCap = 'round'; for (const [k, col] of [[5.5, '#33081a'], [3, '#ff8b1e']]) { c.strokeStyle = col; c.lineWidth = k * u / s; c.stroke(r.p) } c.restore(); marks(c, obs.flat(), sx, sz, s, u * .7)
+  for (const [x, z, col] of [[r.x, r.z, '#39c46a'], [r.ex, r.ez, '#ffd21f']]) for (const [k, f] of [[4.6, '#fff'], [3.2, col]]) { c.fillStyle = f; c.beginPath(); c.arc(sx(x), sz(z), k * u, 0, 7); c.fill() }
+}
 export class IslandMap {
   constructor(cv, cmd, go, edit) {
     this.edit = edit; this.cv = cv; this.cmd = cmd; this.go = go; this.c = fit(cv, W, H); const v = S.hud; this.car = [v[10], v[11], v[12]]; this.x = edit ? 28672 : v[10]; this.z = edit ? -13000 : v[11]; this.s = edit ? 0 : W / 26e3; this.L = []; this.got = null; this.asked = 0; this.pts = new Map(); this.moved = 0
@@ -98,6 +109,8 @@ export class IslandMap {
     cv.onwheel = e => { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * .0016), e.clientX, e.clientY) }; this.fix(); this.timer = setInterval(() => this.draw(), 500)
   }
   close() { clearInterval(this.timer); clearTimeout(this.again) }
+  /** Enquadra um percurso, com espaco para os botoes. */
+  frame(a) { const [x0, z0, x1, z1] = box(a); this.x = (x0 + x1) / 2; this.z = (z0 + z1) / 2; this.s = Math.min(W * .84 / Math.max(400, x1 - x0), (H - 190 * S.u) / Math.max(250, z1 - z0)); this.fix() }
   low() { return Math.min(W / 57e3, H / 27e3) * .95 }
   fix() { const cl = (v, a, b) => Math.max(a, Math.min(b, v)); this.s = cl(this.s, this.low(), .9 * S.u); this.x = cl(this.x, 0, 57344); this.z = cl(this.z, -27648, 0); this.request(); if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw() }) }
   zoom(f, a = W / 2, b = H / 2) { const px = this.x + (a - W / 2) / this.s, pz = this.z + (b - H / 2) / this.s; this.s = Math.max(this.low(), Math.min(.9 * S.u, this.s * f)); this.x = px - (a - W / 2) / this.s; this.z = pz - (b - H / 2) / this.s; this.fix() }
@@ -123,7 +136,7 @@ export class IslandMap {
     for (const [n, px, pz, w] of this.places) { if (w > mw || used.length > 60) break; const a = sx(px), b = sz(pz); if (a < 0 || a > W || b < 0 || b > H) continue; const size = (w <= 2 ? 21 : w <= 5 ? 17 : 15) * u, l = n.length * size * .23 + 6 * u; if (used.some(q => Math.abs(q[0] - a) < q[2] + l && Math.abs(q[1] - b) < q[3] + size * .6)) continue; used.push([a, b, l, size * .6]); label(n, a, b + size * .32, size, w <= 5 ? 'c8' : 'c6i') }
     const vr = (k < .05 ? 3 : 5.5) * u, dot = (a, b, r, col) => { c.fillStyle = '#fff'; c.beginPath(); c.arc(a, b, r * 1.35, 0, 7); c.fill(); c.fillStyle = col; c.beginPath(); c.arc(a, b, r, 0, 7); c.fill() }
     if (S.route) { c.save(); c.translate(sx(S.route.x), sz(S.route.z)); c.scale(s, s); c.lineJoin = c.lineCap = 'round'; c.strokeStyle = '#33081a'; c.lineWidth = 8 * u / s; c.stroke(S.route.p); c.strokeStyle = '#ff5a1e'; c.lineWidth = 5 * u / s; c.stroke(S.route.p); c.restore() }
-    if (this.edit) { const P = this.edit(); P.forEach(([px, pz], i) => { const a = sx(px), b = sz(pz), last = i === P.length - 1 && i > 0; dot(a, b, (i && !last ? 5 : 9) * u, i === 0 ? '#39c46a' : last ? '#ffd21f' : C.acc); if (i === 0 || last) label(tr(i ? 'Finish' : 'Start'), a, b - 16 * u, 18 * u, 'c7') }); return }
+    if (this.edit) { const P = this.edit(); marks(c, (this.obs?.() || []).flat(), sx, sz, s, u, k < .1 ? 9 : 13); P.forEach(([px, pz], i) => { const a = sx(px), b = sz(pz), last = i === P.length - 1 && i > 0; dot(a, b, (i && !last ? 5 : 9) * u, i === 0 ? '#39c46a' : last ? '#ffd21f' : C.acc); if (i === 0 || last) label(tr(i ? 'Finish' : 'Start'), a, b - 16 * u, 18 * u, 'c7') }); return }
     for (const [, px, pz, seen] of S.goals.views || []) dot(sx(px), sz(pz), vr, seen ? '#39c46a' : C.acc)
     for (const p of N.peers.values()) if (here(p)) { dot(sx(p.x), sz(p.z), 7 * u, BLUE); label(p.name, sx(p.x), sz(p.z) - 13 * u, 16 * u, 'c7', '#cfe8ff') }
     arrow(c, sx(this.car[0]), sz(this.car[1]), Math.PI - this.car[2], u)

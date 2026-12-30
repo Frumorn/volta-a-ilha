@@ -28,10 +28,16 @@ Para experimentar no computador: `npx wrangler dev` e abrir http://localhost:878
 - O histórico guarda todas as etapas acabadas de cada jogador, com carro, tempo e data. Só o próprio o vê.
 - Cada etapa faz-se nos dois sentidos. O inverso tem tempos, fantasma e recordes próprios (chave acabada em `-inv`).
 - Etapas dos jogadores: marcam-se no mapa a partida, a chegada e, se for preciso, pontos de passagem (12 no máximo). O jogo escolhe as estradas, de 500 m a 60 km. Ficam visíveis para todos e também se fazem nos dois sentidos, sem trânsito nem repetição.
+- Cada etapa da lista tem uma imagem vista de cima; tocar nela abre o mapa grande. No mapa, «Vista real» mostra qualquer ponto do percurso de cima, no próprio jogo.
+- Ao criar uma etapa podem pôr-se até 20 obstáculos: barreiras (tapam meia estrada) e chicanes (três barreiras desencontradas). Quem lhes bate fica parado e leva a penalização de 5 s do motor; a barreira sai do caminho até à próxima partida. Os mesmos pontos com outros obstáculos são outra etapa, com tempos próprios.
 - Cada jogador cria até 20 etapas por dia e só apaga as suas; com a etapa vão os tempos dela. O administrador apaga qualquer uma: `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/etapas?id=ID"` (os `id` estão em `/api/etapas`).
 - O rali completo tem uma tabela própria. O servidor soma os 15 troços que viu acabar, pela ordem.
 - O servidor recusa tempos mais curtos do que o relógio dele ou do que a estrada permite. Isto trava a batota simples, não a de quem se dedique a isso.
 - Apagar os tempos de um nome: `npx wrangler secret put ADMIN_KEY` uma vez e depois `curl -X DELETE -H "x-chave: A_CHAVE" "https://O_SITE/api/times?nome=Fulano"`.
+
+| Criar uma etapa com obstáculos | Vista real |
+|---|---|
+| ![Editor de etapas com uma chicane e uma barreira](docs/criador-obstaculos.webp) | ![A chicane vista de cima no jogo](docs/criador-vista-real.webp) |
 
 ## Mudar e compilar
 
@@ -42,6 +48,7 @@ Este repositório só tem o site. Para recompilar, estes ficheiros têm de estar
 | `src/web.cpp` | liga o motor ao browser: ficheiros, texturas, som, eventos |
 | `src/main.js` | arranque, ciclo, teclado, comando, voz, fotografias |
 | `src/ui.js`, `src/draw.js`, `src/style.css` | menus, mostradores, mapas e polegares |
+| `src/obst.js` | obstáculos das etapas: pôr, desenhar na cena do motor e ver se o carro lhes toca |
 | `src/conta.js` | conta, sessão e progresso guardado |
 | `src/net.js`, `src/server.js` | jogadores e tempos, no browser e na Cloudflare |
 | `pack.py` | junta e comprime os dados, textos (de `Lang.kt`) e letras |

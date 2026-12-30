@@ -81,5 +81,5 @@ export async function getGhost(key) {
 }
 export const times = key => api('times?key=' + encodeURIComponent(key))
 export const history = () => api('history', {})
-export const ownStages = () => api('etapas'), makeStage = (nome, p, len) => api('etapas', { nome, p, len, autor: N.name }), dropStage = id => api('etapas', { apagar: id })
+export const ownStages = () => api('etapas'), makeStage = (nome, p, len, o) => api('etapas', { nome, p, len, o, autor: N.name }), dropStage = id => api('etapas', { apagar: id })
 export const records = () => api('times')

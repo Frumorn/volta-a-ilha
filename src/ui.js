@@ -2,7 +2,8 @@
 import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
 import { N, join, setRoom, roomLink, times, records, history, ownStages, makeStage, dropStage, here } from './net.js'
 import { C, register, login, finishLogin, logout, change } from './conta.js'
-import { profile, IslandMap, pad } from './draw.js'
+import { profile, IslandMap, pad, routePath, thumb } from './draw.js'
+import * as Ob from './obst.js'
 let A, man // acoes dadas pelo main.js
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 /** cria um elemento: h('div.classe', {onclick}, filhos...) */
@@ -68,29 +69,56 @@ function myProfile() {
 let ownL = [], ownAt = 0, draft = null; export const ownRecs = {}
 export function loadOwn(force) { if (!force && Date.now() - ownAt < 20000) return Promise.resolve(); ownAt = Date.now(); return ownStages().then(r => { ownL = r.list; for (const k in ownRecs) delete ownRecs[k]; for (const s of ownL) s.best.forEach((b, i) => { if (b) ownRecs[s.id + (i ? '-c-inv' : '-c')] = b }); emit('recs') }) }
 const ownKey = (s, inv) => s.id + (inv ? '-c-inv' : '-c')
+const lines = new Map() // percursos ja pedidos ao motor
+/** Imagem da etapa vista de cima; so se desenha quando aparece na lista. Abre o mapa grande. */
+function picture(s) {
+  const cv = h('canvas'), b = h('button.thumb', { onclick: () => editor(true, s), title: tr('See the map'), type: 'button' }, cv); b.setAttribute('aria-label', `${tr('See the map')}: ${s.n}`)
+  const o = new IntersectionObserver(E => { if (!E.some(q => q.isIntersecting)) return; o.disconnect(); const a = lines.get(s.id); if (a) thumb(cv, a, s.o); else A.route(s.p, (d, line) => { if (d.ok) { lines.set(s.id, line); thumb(cv, line, s.o) } }) }); o.observe(cv); return b
+}
 function own() {
   open('own', 720, b => {
     const list = h('div', '…'), g = btn('.go.alt', tr('Close'), pop); g.style.marginTop = '1rem'; b.append(title('Players\' stages'), para('Pick two points on the map and the game builds a stage on the roads between them. Everybody can drive it, both ways, with its own online times.'), btn('.go', tr('Create a stage'), () => editor(true)), list, g)
-    const paint = () => list.replaceChildren(...(ownL.length ? ownL.map(s => h('div.own', h('div', h('b.c7', s.n), h('small', `${(s.len / 1000).toFixed(1)} km, ${s.by}`), s.best[0] && h('small', `${tr('Record')}: ${time(s.best[0][1])} ${s.best[0][0]}`)), h('div.row', btn('.sm.on', tr('Drive'), () => run(s, false)), btn('.sm', tr('Reversed'), () => run(s, true)), btn('.sm', tr('Times'), () => online(ownKey(s, false))), s.mine && btn('.sm.fix', '×', () => ask('Delete this stage?', 'Your times on it are deleted too.', 'Delete', 'Keep it', () => dropStage(s.id).then(() => loadOwn(true)).then(own, e => { own(); toast(tr(e.message === 'usada' ? 'Other players already have times here, so it stays.' : 'Could not reach the server. Check your Internet connection.')) })), tr('Delete'))))) : [h('p', { style: 'margin:1rem 0' }, tr(N.on ? 'There are none yet. Make the first one.' : 'Times need an Internet connection.'))]))
+    const paint = () => list.replaceChildren(...(ownL.length ? ownL.map(s => h('div.own', picture(s), h('div', h('b.c7', s.n), h('small', `${(s.len / 1000).toFixed(1)} km, ${s.by}`), s.o.length > 0 && h('small', tr(s.o.length === 1 ? '1 obstacle' : '%s obstacles', s.o.length)), s.best[0] && h('small', `${tr('Record')}: ${time(s.best[0][1])} ${s.best[0][0]}`)), h('div.row', btn('.sm.on', tr('Drive'), () => run(s, false)), btn('.sm', tr('Reversed'), () => run(s, true)), btn('.sm', tr('Times'), () => online(ownKey(s, false))), s.mine > 0 && btn('.sm.fix', '×', () => ask('Delete this stage?', 'Your times on it are deleted too.', 'Delete', 'Keep it', () => dropStage(s.id).then(() => loadOwn(true)).then(own, e => { own(); toast(tr(e.message === 'usada' ? 'Other players already have times here, so it stays.' : 'Could not reach the server. Check your Internet connection.')) })), tr('Delete'))))) : [h('p', { style: 'margin:1rem 0' }, tr(N.on ? 'There are none yet. Make the first one.' : 'Times need an Internet connection.'))]))
     paint(); loadOwn(true).then(paint, paint)
   })
 }
-function run(s, inv) { close(); A.begin('course', { id: s.id, n: s.n, p: s.p }, inv) }
-/** Editor: cada toque no mapa prolonga o percurso ate ali. */
-function editor(fresh) {
-  close(); if (fresh || !draft) draft = { pts: [], len: 0, name: '' }; S.route = null; const cv = h('canvas'), info = h('span'), undo = btn('', tr('Undo'), () => { draft.pts.pop(); again() }), save = btn('', tr('Save'), name)
-  const tell = s => { info.textContent = s || (draft.pts.length === 0 ? tr(S.touch ? 'Tap the road where the stage starts.' : 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${(draft.len / 1000).toFixed(1)} km, ${tr('climbs %s m', Math.round(draft.up))}. ${tr('Choose another point to go on from there.')}`); undo.disabled = !draft.pts.length; save.disabled = draft.pts.length < 2 || !draft.len }
-  const again = bad => { if (draft.pts.length > 1) A.cmd('route', draft.pts); else { S.route = null; draft.len = 0; map?.fix() } tell(bad) }
-  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', tr('New stage')), info), h('div.bt', undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), save, btn('', tr('Close'), () => { closeMap(); draft = null; S.route = null; own() }))); root.append(e)
-  map = new IslandMap(cv, A.cmd, (x, z) => { if (draft.pts.length >= 12) return tell(tr('That is the limit of points. Save the stage or undo.')); draft.pts.push([x, z]); again() }, () => draft ? draft.pts : []); map.el = e; map.editing = { again, tell }; again()
+function run(s, inv) { close(); S.obs = s.o; A.begin('course', { id: s.id, n: s.n, p: s.p }, inv) }
+/** Mapa de uma etapa. A fazer: cada toque prolonga o percurso ou poe um obstaculo. Ja feita (ro): so se ve. */
+const TOOLS = [['pts', 'Route'], ['chicane', 'Chicane'], ['barrier', 'Barrier'], ['look', 'Real view']]
+function editor(fresh, s) {
+  close(); if (fresh || !draft) draft = s ? { pts: s.p, obs: s.o, len: s.len, name: s.n, tool: 'look', ro: s } : { pts: [], obs: [], len: 0, name: '', tool: 'pts' }; S.route = null; const { ro } = draft, cv = h('canvas'), info = h('span')
+  const undo = btn('', tr('Undo'), () => { if (obstacle()) { draft.obs.pop(); map.fix(); tell() } else { draft.pts.pop(); again() } }), save = btn('', tr('Save'), name), quit = () => { closeMap(); draft = null; S.route = null; own() }
+  const obstacle = () => draft.tool === 'chicane' || draft.tool === 'barrier', verb = (t, c) => tr(S.touch ? t : c), sum = () => `${(draft.len / 1000).toFixed(1)} km` + (draft.obs.length ? `, ${tr(draft.obs.length === 1 ? '1 obstacle' : '%s obstacles', draft.obs.length)}` : '')
+  const hint = () => draft.tool === 'look' ? verb('Tap the route to see the real place from above.', 'Click the route to see the real place from above.') : obstacle() ? verb('Tap the route to place it. Tap it again to remove it.', 'Click the route to place it. Click it again to remove it.') : `${tr('climbs %s m', Math.round(draft.up))}. ${tr('Choose another point to go on from there.')}`
+  const tell = s => { info.textContent = s || (draft.pts.length === 0 ? verb('Tap the road where the stage starts.', 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${sum()}${draft.tool === 'pts' ? ', ' : '. '}${hint()}`); undo.disabled = obstacle() ? !draft.obs.length : !draft.pts.length; save.disabled = draft.pts.length < 2 || draft.len < 500; for (const b of tools.children) { b.classList.toggle('on', b.value === draft.tool); b.disabled = b.value !== 'pts' && !draft.len } }
+  const tools = h('div.tl', !ro && TOOLS.map(([k, l]) => h('button', { value: k, type: 'button', onclick() { draft.tool = k; tell() } }, tr(l))))
+  const again = bad => { if (draft.pts.length > 1) A.route(draft.pts, routed); else { S.route = null; draft.len = 0; draft.obs = []; draft.tool = 'pts'; map?.fix() } tell(bad) }
+  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', ro ? ro.n : tr('New stage')), info), h('div.bt', !ro && undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), ro ? btn('', tr('Drive'), () => { closeMap(); draft = null; run(ro, false) }) : save, btn('', tr('Close'), quit)), tools); root.append(e)
+  const tap = (x, z) => {
+    if (draft.tool === 'pts') { if (draft.pts.length >= 12) return tell(tr('That is the limit of points. Save the stage or undo.')); draft.pts.push([x, z]); return again() }
+    const L = S.route?.a; if (!L) return; const p = Ob.along(L, x, z), near = 14 * S.u / map.s; if (p.d > Math.max(10, 2 * near)) return tell(verb('Tap on the route.', 'Click on the route.')); if (draft.tool === 'look') return look(L, p)
+    const i = draft.obs.findIndex(o => { const [a, b] = Ob.middle(o); return Math.hypot(a - x, b - z) < Math.max(12, near) }); if (i >= 0) draft.obs.splice(i, 1)
+    else if (draft.obs.length >= Ob.MAX) return tell(tr('The limit is %s obstacles.', Ob.MAX)); else if (p.s < Ob.EDGE || p.s > p.len - Ob.EDGE) return tell(tr('Leave %s m free after the start and before the finish.', Ob.EDGE))
+    else if (draft.obs.some(o => Math.abs(Ob.along(L, ...Ob.middle(o)).s - p.s) < Ob.GAP)) return tell(tr('Too close to another obstacle.')); else draft.obs.push(Ob.make(draft.tool, L, p)); map.fix(); tell()
+  }
+  map = new IslandMap(cv, A.cmd, tap, () => draft ? draft.pts : []); map.obs = () => draft ? draft.obs : []; map.el = e; map.editing = { again, tell }; if (draft.at) [map.x, map.z, map.s] = draft.at; map.fix(); again()
 }
-export function routed(d) { // resposta do motor ao pedido de percurso
-  const m = map?.editing; if (!m || !draft) return; if (!d.ok) { draft.pts.pop(); draft.len = 0; return m.again(tr('There is no way to get there by road. Try another point.')) } if (d.len > 60000) { draft.pts.pop(); return m.again(tr('That is too long. The limit is 60 km.')) }
-  draft.len = d.len; draft.up = d.up; draft.pts = d.pts.map(p => p.map(Math.round)); m.tell(d.len < 500 ? tr('That is too short. The minimum is 500 m.') : ''); if (d.len < 500) map.el.querySelectorAll('.bt button')[3].disabled = true; map.fix()
+function routed(d, line) { // resposta do motor ao pedido de percurso
+  const m = map?.editing; if (!m || !draft) return; const undo = why => { draft.pts.pop(); draft.len = 0; m.again(tr(why)) }
+  if (!draft.ro) { if (!d.ok) return undo('There is no way to get there by road. Try another point.'); if (d.len > 60000) return undo('That is too long. The limit is 60 km.') } else if (!d.ok) return m.tell(tr('There is no way to get there by road. Try another point.'))
+  S.route = routePath(line); draft.len = d.len; draft.up = d.up; if (!draft.ro) { draft.pts = d.pts.map(p => p.map(Math.round)); draft.obs = Ob.keep(draft.obs, line) } else if (!draft.at) map.frame(line)
+  m.tell(d.len < 500 ? tr('That is too short. The minimum is 500 m.') : ''); map.fix()
 }
+let light = 'midday'
+/** Vai ao sitio e mostra-o de cima, no proprio jogo: e uma etapa que comeca ali, parada e em modo foto. Passa pelas duas pontas porque o motor recusa etapas muito curtas. */
+function look(L, p) {
+  const from = Ob.at(L, Math.max(0, p.s - 15)).slice(0, 2), ends = [[...L.slice(-2)], [...L.slice(0, 2)]]; draft.at = [map.x, map.z, map.s]; S.obs = draft.obs; S.look = true; light = S.set.tod; if (light !== 'midday') A.cmd('set', 'tod', 'midday') // de noite nao se via nada
+  A.cmd('course', { id: 'c-0000000000', n: tr('Real view'), p: [from, ...(p.s < p.len / 2 ? ends : ends.reverse())] }, false); setTimeout(() => { if (S.look && S.mode === 'menu') { lookDone(); toast(tr('Something went wrong. Try again.')) } }, 8000)
+}
+export function lookDone() { S.look = false; if (light !== 'midday') A.set('tod', light); if (draft) { if (map) closeMap(); editor() } }
 function name() {
   open('name', 440, b => { const i = h('input.field', { maxLength: 28, value: draft.name, placeholder: tr('For example, Camacha to Machico'), required: true }), e = h('p.err'), g = h('button.go', tr('Save'))
-    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); draft.name = i.value; if (!i.value.trim()) return; g.disabled = true; try { const r = await makeStage(i.value, draft.pts, draft.len); closeMap(); draft = null; S.route = null; await loadOwn(true).catch(() => {}); own(); toast(r.old ? tr('This stage already existed, with the name "%s".', r.n) : tr('Stage saved')) } catch (y) { g.disabled = false; e.textContent = tr(y.message === 'tentativas' ? 'You have made many stages today. Go on tomorrow.' : WHY.rede) } } }, title('Name of the stage'), i, e, g), h('div.lnks', btn('.lnk', tr('Go back'), pop))); i.focus() })
+    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); draft.name = i.value; if (!i.value.trim()) return; g.disabled = true; try { const r = await makeStage(i.value, draft.pts, draft.len, draft.obs); closeMap(); draft = null; S.route = null; await loadOwn(true).catch(() => {}); own(); toast(r.old ? tr('This stage already existed, with the name "%s".', r.n) : tr('Stage saved')) } catch (y) { g.disabled = false; e.textContent = tr(y.message === 'tentativas' ? 'You have made many stages today. Go on tomorrow.' : WHY.rede) } } }, title('Name of the stage'), i, e, g), h('div.lnks', btn('.lnk', tr('Go back'), pop))); i.focus() })
 }
 
 // ---------- conta ----------
@@ -229,9 +257,9 @@ export function closeMap(resume = true) { if (!map) return; map.close(); map.el.
 export function show() {
   const m = S.mode, wait = !entered(), run = ['run', 'pause', 'map', 'result'].includes(m), vis = (e, v) => e && e.classList.toggle('off', !v); vis(menu, m === 'menu' && !wait); vis(load, m === 'boot' || m === 'load' || wait)
   document.getElementById('hud').style.visibility = run ? '' : 'hidden'; document.getElementById('names').style.visibility = run || m === 'photo' ? '' : 'hidden'; $('#extra')?.remove()
-  if (m === 'photo' || m === 'replay') root.append(h('div', { id: 'extra' }, m === 'photo' && h('span', tr(S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), m === 'photo' && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr('Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
+  if (m === 'photo' || m === 'replay') root.append(h('div', { id: 'extra' }, m === 'photo' && h('span', tr(S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), m === 'photo' && !S.look && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr(S.look ? 'Back to the map' : 'Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
 }
-export const leave = () => A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
+export const leave = () => S.look ? A.cmd('menu') : A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
 export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && (S.free || S.course))); $('#mini')?.classList.toggle('low', !!S.course); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
 
 export function build() { // refaz tudo para o tamanho e a lingua atuais; as folhas fecham

@@ -5,6 +5,7 @@ import { N, store, join, poses, send, scope, startRun, finishRun, sendGhost, get
 import { pull, saved, flushSave } from './conta.js'
 import * as D from './draw.js'
 import * as U from './ui.js'
+import * as O from './obst.js'
 const $ = id => document.getElementById(id), gl = $('gl'), pad = D.pad
 let M = null, prog = { net: 0, eng: 0 }, period = 16.67, probe, act = null
 
@@ -25,9 +26,11 @@ const cmd = (c, ...a) => { if (M) str(M._webCmd, c, JSON.stringify(a)) }
 const A = {
   cmd, begin(c, ...a) { sound(); cmd('netback', gapBehind(0)); cmd(c, ...a) }, resume() { U.close(); cmd('pause', false) }, controls: U.controls, volume(v) { M?._webVolume(v) }, insets: () => act, progress: () => Math.min(1, prog.net * .45 + prog.eng * .55), voice: l => voices(l)?.name || '',
   set(k, v) { S.set[k] = v; if (k === 'vol') A.volume(v); if (k === 'car') N.car = +v; cmd('set', k, v) }, driveTo(x, z) { S.mode = 'run'; cmd('hold', false); cmd('netback', gapBehind(1)); cmd('goto', x, z) }, snap(report) { shot = { report } },
+  /** Pede um percurso ao motor, que responde pela ordem dos pedidos. */
+  route(pts, f) { asked.push(f); cmd('route', pts) },
   fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {}) }
 }
-let shot = null
+let shot = null, asked = [], line = [], bump = 0
 /** Vai buscar o percurso do recordista enquanto a etapa carrega. */
 async function ghost(key) {
   if (!N.on || S.set.gho === 'off' || S.set.gho === 'own') return
@@ -39,14 +42,14 @@ const gapBehind = k => N.peers.size ? ([...N.peers.keys()].filter(i => i < N.id)
 let realWas = ''; function real() { if (!M || !S.ready) return; const recs = {}; if (N.on) for (const L of [U.recs, U.ownRecs]) for (const k in L) recs[k] = L[k][1]; const s = JSON.stringify([N.on, recs]); if (s !== realWas) { realWas = s; cmd('real', N.on, recs) } }
 on('net', () => { if (N.on) { U.loadRecs(); U.loadOwn() } real(); if (S.mode === 'menu') U.refresh() }); on('recs', real)
 const onUi = {
-  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.course = d.course || 0; S.ghost = ''; ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
+  init(d) { S.init = d }, state(d) { S.state = d; S.set = d.set; N.car = +S.set.car; A.volume(S.set.vol); if (S.mode === 'menu') U.refresh() }, notes(d) { S.notes = d; S.notesId = (S.notesId || 0) + 1 }, where(d) { S.where = d }, stageHud(d) { S.stageHud = d; S.course = d.course || 0; S.ghost = ''; O.start(d.course ? S.obs : null); if (!S.look) ghost(d.key); S.notes = []; S.notesId = (S.notesId || 0) + 1 }, tag(d) { S.tag = d },
   ready() { S.ready = true; if (S.mode === 'boot') S.mode = 'menu'; emit('ready'); U.show(); U.loadRecs(true); real(); idle() }, error() { U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) },
-  route(d) { U.routed(d) }, load(d) { S.load = d; S.mode = 'load'; S.route = null; S.course = 0; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else { S.mode = 'run'; S.free = d.free } U.show() },
-  pause(d) { if (d.on) { S.pause = d; S.mode = 'pause'; U.paused() } else if (S.mode === 'pause') { S.mode = 'run'; U.close() } U.show() },
-  begin(d) { S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key) },
+  route(d) { asked.shift()?.(d, line) }, load(d) { asked = []; S.load = d; S.mode = 'load'; S.route = null; S.course = 0; scope('-'); D.resetHud(); U.loading() }, screen(d) { U.close(); if (d.s === 'menu') { if (S.ready) S.mode = 'menu'; scope('-') } else if (S.look) return cmd('pause', true); else { S.mode = 'run'; S.free = d.free } U.show(); if (S.look && d.s === 'menu') U.lookDone() },
+  pause(d) { if (S.look) { if (d.on) cmd('photo', 1); return } if (d.on) { S.pause = d; S.mode = 'pause'; U.paused() } else if (S.mode === 'pause') { S.mode = 'run'; U.close() } U.show() },
+  begin(d) { if (S.look) return; S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key) },
   finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = d.rally ? 'real' : S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail'; U.loadRecs(true); if (r?.better && r.mine.rank === 1 && d.g?.length > 9) sendGhost(d.key, d.g).catch(() => {}) }, () => { S.online = 'fail' }).then(U.paintOnline) },
-  result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
-  flash(d) { let b = d.b || ''; if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
+  result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { if (S.look && d.on) { cmd('orbit', 0, 2000); cmd('pzoom', 100) } S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
+  flash(d) { let b = d.b || ''; if (d.a?.[0] === '+' && performance.now() < bump) b = tr('You hit a barrier'); if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
 }
 const names = new Map()
 const hooks = {
@@ -59,7 +62,7 @@ const hooks = {
   onEvent(t, a, b, x, y) {
     if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) try { navigator.vibrate?.(Math.min(400, x)) } catch {} } else if (t === 4) saved(a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
   },
-  onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else if (w === 3) { S.route = D.routePath(a); D.mini.k = ''; U.ui.map?.fix() } else label(a) }
+  onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else if (w === 3) { if (asked.length) { line = a; return } S.route = D.routePath(a); D.mini.k = ''; U.ui.map?.fix() } else label(a) }
 }
 /** Nome por cima de cada carro: numero, x, y (0 a 1) e distancia. */
 function label(a) {
@@ -78,6 +81,7 @@ function frame() {
   if (M._webFrame(gl.width, gl.height) < 0) return
   if (shot) { const s = shot; shot = null; photo(s) } if (!S.ready) { prog.eng = M._webProgress() / 100; U.tick(); return }
   const n = M._webHudN(), p = M._webHud() >> 2; if (n === 20 || (m === 'menu' && n === 3)) v.set(M.HEAPF32.subarray(p, p + 20))
+  if (m === 'run' && S.course && n === 20 && O.check(v[10], v[11], v[12])) { bump = performance.now() + 1500; cmd('recover'); pad.buzz(120) } // o motor para o carro e soma a penalizacao dele, por isso o tempo conta na mesma
   if (m === 'menu' || m === 'load') U.tick(); else if (n === 20) { D.tickHud(); if (S.free || S.course) D.mini.tick(); const f = M._webFade(), o = +$('shade').style.opacity || 0; if (Math.abs(f - o) > .004) $('shade').style.opacity = o + (f - o) * .2 }
   if (live && N.on && m !== 'replay') { const q = M._webMe() >> 2, me = M.HEAPF32.slice(q, q + 10); if (me[0]) send(me, m === 'run' && Math.abs(me[6]) > .3) }
 }
@@ -151,8 +155,8 @@ async function boot() {
   U.askName(n => { if (S.touch && document.fullscreenEnabled) A.fullscreen(); join(n) }); U.show()
   try {
     const p = rate(), [save, packs, imgs, mod] = await Promise.all([pull(), unpack(man.packs), images(), script('/app/' + man.js).then(() => Volta({ ...hooks, canvas: gl, locateFile: f => '/app/' + (f.endsWith('.wasm') ? man.wasm : man.js), mainScriptUrlOrBlob: '/app/' + man.js, images: {} }))]); mod.images = imgs; period = Math.max(4, await p)
-    for (const b of packs) for (const [k, d] of entries(b)) { const q = mod._malloc(d.length || 1), n = mod.stringToNewUTF8(k); mod.HEAPU8.set(d, q); mod._webFile(n, q, d.length); mod._free(n) }
-    M = mod; gl.addEventListener('webglcontextlost', e => { e.preventDefault(); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }); let ok; str(s => { ok = M._webInit(s) }, save); if (!ok) throw new Error('webgl'); measure(); clearInterval(spin); cmd('ui', lang()); U.build(); D.layout(edges()); requestAnimationFrame(frame)
+    for (const b of packs) for (const [k, d] of entries(b)) { const q = mod._malloc(d.length || 1), n = mod.stringToNewUTF8(k); mod.HEAPU8.set(d, q); mod._webFile(n, q, d.length); mod._free(n); if (k === 'data/world.bin') O.roads(d.slice()) }
+    M = mod; O.hook(gl); gl.addEventListener('webglcontextlost', e => { e.preventDefault(); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }); let ok; str(s => { ok = M._webInit(s) }, save); if (!ok) throw new Error('webgl'); measure(); clearInterval(spin); cmd('ui', lang()); U.build(); D.layout(edges()); requestAnimationFrame(frame)
   } catch (e) { console.error(e); clearInterval(spin); U.fatal('The game stopped', 'Your times are safe. Reload to go on.', true) }
 }
 on('toast', s => U.toast(s)); on('joined', n => { if (S.ready && S.mode !== 'boot') U.toast(`${n} ${tr('joined')}`) }); addEventListener('resize', resize); synth?.getVoices()
