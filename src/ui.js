@@ -4,6 +4,7 @@ import { N, join, nameFree, setRoom, roomLink, times, records, history, ownStage
 import { C, register, login, finishLogin, logout, change } from './conta.js'
 import { profile, IslandMap, pad, routePath, thumb } from './draw.js'
 import * as Ob from './obst.js'
+import * as Pad from './comando.js'
 let A, man // acoes dadas pelo main.js
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 /** cria um elemento: h('div.classe', {onclick}, filhos...) */
@@ -13,7 +14,7 @@ const svg = d => { const s = h('span'); s.innerHTML = `<svg viewBox="0 0 24 24" 
 const icon = (d, label, f) => { const b = h('button.icon', { onclick: f, title: tr(label), type: 'button' }, svg(d)); b.setAttribute('aria-label', tr(label)); return b }
 const D = { set: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.6v4.8M8 14.6v4.8', flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6', info: 'M12 10.5V18M12 6v.6', hist: 'M12 7v5l3.5 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', map: 'M9 4 4 6.5V20l5-2.5 6 2.5 5-2.5V4l-5 2.5zM9 4v13.5M15 6.5V20', back: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5M7 2.5v4.2h4.2', cam: 'M4 8h4l1.6-2.5h4.8L16 8h4v11H4zM12 16.2a3 3 0 1 0 0-6 3 3 0 0 0 0 6', pause: 'M8 5v14M16 5v14' }
 const root = document.getElementById('ui'), $ = s => root.querySelector(s)
-let menu, load, map = null, turnEl, tagEl, bars = [0, 0, 1, 1]; export const ui = { get map() { return map }, get top() { return stack.at(-1)?.kind } }
+let menu, load, map = null, turnEl, tagEl, bars = [0, 0, 1, 1]; export const ui = { get map() { return map }, get top() { return stack.at(-1)?.kind }, get kinds() { return stack.map(o => o.kind) } }
 
 // ---------- folhas ----------
 const stack = []
@@ -43,7 +44,21 @@ function options(b) {
   choice('Co-driver', 'lang', [['pt', 'Português'], ['en', 'English'], ['off', 'Silent']]); choice('Driving help', 'help', [['on', 'On'], ['off', 'Off']]); choice('Traffic', 'traf', [['off', 'None on the road'], ['few', 'Some'], ['many', 'A lot'], ['rush', 'Rush hour']]); choice('Ghost', 'gho', [['on', 'Stage record'], ['own', 'My best'], ['off', 'Off']]); if (S.mode === 'pause' && S.free) choice('Light', 'tod', LIGHT); choice('Graphics', 'q', [['auto', 'Automatic'], ['low', 'Low'], ['mid', 'Medium'], ['high', 'High']])
   if (S.touch) { choice('Steering', 'st', [['pad', 'Slide the left thumb'], ['two', 'Two buttons']]); choice('Gas', 'gas', [['ped', 'Pedal'], ['auto', 'Automatic']]) }
   b.append(g); const v = S.set.lang === 'off' ? '' : A.voice(S.set.lang), p = h('p', { style: 'margin:.8rem 0 0' }, S.set.lang === 'off' ? tr('The co-driver is silent.') : v ? tr('Voice: %s.', v) : tr('This browser has no voice for the co-driver. The notes still show on the screen.')); b.append(p)
+  b.append(btn('.sm', tr('Controller'), gamepad)); b.lastChild.style.marginTop = '.8rem'
   if (!S.touch) b.append(head('Keys'), para('Arrows or WASD drive, space is the handbrake, C changes the camera, R puts you back on the road, B looks back, Tab opens the map, M mutes and Esc pauses. Gamepads work too.'))
+}
+/** Folha do comando: o que cada botao faz, vibracao e direcao. */
+function gamepad() {
+  open('gamepad', 760, b => {
+    const n = Pad.name(), g = h('div.opts'), line = (l, e) => g.append(h('label', h('span', tr(l)), e)), choice = (l, k, o) => line(l, btn('.sel', tr(o.find(q => q[0] === Pad.opt[k])?.[1] || o[0][1]), () => pick(l, o.map(q => q[1]), o.findIndex(q => q[0] === Pad.opt[k]), i => { Pad.setOpt(k, o[i][0]); gamepad() })))
+    b.append(title('Controller'), h('p', n ? n : tr('Press any button on the controller to use it here.')))
+    if (n) {
+      const L = [h('i'), h('i'), h('i')]; b.append(h('div.live', L.map((e, i) => h('div', tr(['Steering', 'Gas', 'Brake'][i]), h('div.bar', e))))); const T = setInterval(() => { if (!b.isConnected) return clearInterval(T); const v = Pad.live(); if (v) { L[0].style.cssText = `width:8%;margin-left:${46 + v[0] * 46}%`; L[1].style.width = v[1] * 100 + '%'; L[2].style.width = v[2] * 100 + '%' } }, 40)
+      for (const [k, l] of Pad.ACTIONS) line(l, btn('.sel', Pad.keyOf(k), e => { const s = e.currentTarget; s.textContent = tr(k === 'steer' ? 'Move the stick…' : 'Press a button…'); Pad.listen(k, () => { if (b.isConnected) gamepad() }) }))
+    }
+    choice('Vibration', 'rumble', [['on', 'On'], ['off', 'Off']]); choice('Steering feel', 'curve', [['soft', 'Soft'], ['mid', 'Normal'], ['hard', 'Direct']]); choice('Dead zone', 'dead', [['low', 'Small'], ['mid', 'Normal'], ['high', 'Large']]); const K = Pad.key
+    b.append(g, h('p', { style: 'margin:.8rem 0' }, tr('In the menus, %s chooses, %s goes back, %s and %s change the car, %s and %s change the tab and %s starts.', K(0), K(1), K(4), K(5), K(6), K(7), K(9))), row(n && btn('.go.alt', tr('Standard'), () => { Pad.resetKeys(); gamepad() }), btn('.go', tr('Close'), () => { Pad.deaf(); pop() })))
+  }, () => { Pad.deaf(); pop() })
 }
 const about = () => open('about', 760, b => { const d = h('p'); d.innerHTML = 'Roads, buildings and names: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL, with tiles by the portugal-1to1-open project. Terrain: Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under Copernicus by the EU and ESA. Land cover: DGT COS 2025, CC BY 4.0. Tree cover: Esri and Impact Observatory 10 m land cover, CC BY 4.0. Stages: the route of Rally Vinho Madeira 2026. Letters: Barlow, SIL Open Font License 1.1.'; b.append(h('h2', 'Volta à Ilha'), para(ABOUT), head('Data'), d, btn('.go', tr('Close'), pop)) })
 
@@ -83,6 +98,8 @@ function own() {
   })
 }
 function run(s, inv) { close(); S.obs = s.o; A.begin('course', { id: s.id, n: s.n, p: s.p }, inv) }
+/** Ajuda que so se ve com um comando na mao. */
+const tip = (s, ...k) => h('span.tip', tr(s, ...k.map(Pad.key)))
 /** Mapa de uma etapa. A fazer: cada toque prolonga o percurso ou poe um obstaculo. Ja feita (ro): so se ve. */
 const TOOLS = [['pts', 'Route'], ['chicane', 'Chicane'], ['barrier', 'Barrier'], ['look', 'Real view']]
 function editor(fresh, s) {
@@ -93,7 +110,7 @@ function editor(fresh, s) {
   const tell = s => { info.textContent = s || (draft.pts.length === 0 ? verb('Tap the road where the stage starts.', 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${sum()}${draft.tool === 'pts' ? ', ' : '. '}${hint()}`); undo.disabled = obstacle() ? !draft.obs.length : !draft.pts.length; save.disabled = draft.pts.length < 2 || draft.len < 500; for (const b of tools.children) { b.classList.toggle('on', b.value === draft.tool); b.disabled = b.value !== 'pts' && !draft.len } }
   const tools = h('div.tl', !ro && TOOLS.map(([k, l]) => h('button', { value: k, type: 'button', onclick() { draft.tool = k; tell() } }, tr(l))))
   const again = bad => { if (draft.pts.length > 1) A.route(draft.pts, routed); else { S.route = null; draft.len = 0; draft.obs = []; draft.tool = 'pts'; map?.fix() } tell(bad) }
-  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', ro ? ro.n : tr('New stage')), info), h('div.bt', !ro && undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), ro ? btn('', tr('Drive'), () => { closeMap(); draft = null; run(ro, false) }) : save, btn('', tr('Close'), quit)), tools); root.append(e)
+  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', ro ? ro.n : tr('New stage')), info, tip(ro ? '%s chooses the spot in the middle, %s and %s zoom, %s drives it.' : '%s chooses the spot in the middle, %s and %s zoom, %s and %s change the tool, %s undoes, %s saves.', ...(ro ? [0, 6, 7, 9] : [0, 6, 7, 4, 5, 3, 9]))), h('i.aim'), h('div.bt', !ro && undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), ro ? btn('', tr('Drive'), () => { closeMap(); draft = null; run(ro, false) }) : save, btn('', tr('Close'), quit)), tools); root.append(e)
   const tap = (x, z) => {
     if (draft.tool === 'pts') { if (draft.pts.length >= 12) return tell(tr('That is the limit of points. Save the stage or undo.')); draft.pts.push([x, z]); return again() }
     const L = S.route?.a; if (!L) return; const p = Ob.along(L, x, z), near = 14 * S.u / map.s; if (p.d > Math.max(10, 2 * near)) return tell(verb('Tap on the route.', 'Click on the route.')); if (draft.tool === 'look') return look(L, p)
@@ -101,7 +118,7 @@ function editor(fresh, s) {
     else if (draft.obs.length >= Ob.MAX) return tell(tr('The limit is %s obstacles.', Ob.MAX)); else if (p.s < Ob.EDGE || p.s > p.len - Ob.EDGE) return tell(tr('Leave %s m free after the start and before the finish.', Ob.EDGE))
     else if (draft.obs.some(o => Math.abs(Ob.along(L, ...Ob.middle(o)).s - p.s) < Ob.GAP)) return tell(tr('Too close to another obstacle.')); else draft.obs.push(Ob.make(draft.tool, L, p)); map.fix(); tell()
   }
-  map = new IslandMap(cv, A.cmd, tap, () => draft ? draft.pts : []); map.obs = () => draft ? draft.obs : []; map.el = e; map.editing = { again, tell }; if (draft.at) [map.x, map.z, map.s] = draft.at; map.fix(); again()
+  map = new IslandMap(cv, A.cmd, tap, () => draft ? draft.pts : []); map.obs = () => draft ? draft.obs : []; map.el = e; map.editing = { again, tell, quit, undo: () => undo.click(), save: () => (ro ? e.querySelector('.bt').children[2] : save).click(), tool(d) { const T = [...tools.children], i = T.findIndex(q => q.value === draft.tool), n = T[(i + d + T.length) % T.length]; if (T.length && !n.disabled) n.click() } }; if (draft.at) [map.x, map.z, map.s] = draft.at; map.fix(); again()
 }
 function routed(d, line) { // resposta do motor ao pedido de percurso
   const m = map?.editing; if (!m || !draft) return; const undo = why => { draft.pts.pop(); draft.len = 0; m.again(tr(why)) }
@@ -128,7 +145,7 @@ export function put(x, y, mouse) {
 }
 function name() {
   open('name', 440, b => { const i = h('input.field', { maxLength: 28, value: draft.name, placeholder: tr('For example, Camacha to Machico'), required: true }), e = h('p.err'), g = h('button.go', tr('Save'))
-    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); draft.name = i.value; if (!i.value.trim()) return; g.disabled = true; try { const r = await makeStage(i.value, draft.pts, draft.len, draft.obs); closeMap(); draft = null; S.route = null; await loadOwn(true).catch(() => {}); own(); toast(r.old ? tr('This stage already existed, with the name "%s".', r.n) : tr('Stage saved')) } catch (y) { g.disabled = false; e.textContent = tr(y.message === 'tentativas' ? 'You have made many stages today. Go on tomorrow.' : WHY.rede) } } }, title('Name of the stage'), i, e, g), h('div.lnks', btn('.lnk', tr('Go back'), pop))); i.focus() })
+    b.append(h('form.acct', { async onsubmit(x) { x.preventDefault(); draft.name = i.value; if (!i.value.trim()) return; g.disabled = true; try { const r = await makeStage(i.value, draft.pts, draft.len, draft.obs); close('name'); closeMap(); draft = null; S.route = null; await loadOwn(true).catch(() => {}); own(); toast(r.old ? tr('This stage already existed, with the name "%s".', r.n) : tr('Stage saved')) } catch (y) { g.disabled = false; e.textContent = tr(y.message === 'tentativas' ? 'You have made many stages today. Go on tomorrow.' : WHY.rede) } } }, title('Name of the stage'), i, e, g), h('div.lnks', btn('.lnk', tr('Go back'), pop))); i.focus() })
 }
 
 const LIGHT = [['cycle', 'Day and night'], ['morning', 'Morning'], ['midday', 'Midday'], ['evening', 'Evening'], ['night', 'Night']]
@@ -240,7 +257,7 @@ function rally(b, p, st) {
   p.append(btn('.go', r.on ? tr('Go on with SS%s', r.at + 1) : tr('Start the rally'), () => A.begin('rally'))); if (r.on) p.append(btn('.quiet', tr('Give up this rally'), giveup))
 }
 export function who() { const e = menu?.querySelector('.who:not(.me_)'); if (!e) return; e.querySelector('.dot').className = 'dot' + (N.on ? ' on' : ''); e.querySelector('span').textContent = N.on ? `${N.peers.size + 1} online` : tr('Offline'); menu.querySelector('.me_').textContent = N.name || tr('Profile') }
-export const step = d => { A.set('car', (+S.set.car + d + 10) % 10); refresh() }, start = () => A.begin({ stage: 'go', rally: 'rally' }[S.set.mode] || 'free')
+export const step = d => { A.set('car', (+S.set.car + d + 10) % 10); refresh() }, tab = d => { const T = ['free', 'stage', 'rally'], k = T[(T.indexOf(S.set.mode || 'free') + d + 3) % 3]; S.set.mode = k; A.cmd('tab', k); refresh() }, start = () => A.begin({ stage: 'go', rally: 'rally' }[S.set.mode] || 'free')
 export function tick() { const v = S.hud; if (tagEl) { tagEl.classList.toggle('off', !S.tag || stack.length > 0); if (S.tag) { if (tagEl.textContent !== S.tag) tagEl.textContent = S.tag; tagEl.style.transform = `translate(${v[1] * S.u}px,${v[2] * S.u}px) translate(-50%,calc(-100% - 2rem))` } } if (load && !load.classList.contains('off')) loadTick() }
 
 // ---------- carregar ----------
@@ -263,17 +280,17 @@ export const entered = () => !nameBox
 export function fatal(t, s, reload) { root.append(h('div.scrim', { style: 'z-index:30' }, h('div.sheet', { style: 'width:52rem' }, h('div.band'), h('div', title(t), para(s), reload && btn('.go', tr('Reload'), () => location.reload()))))) }
 
 // ---------- mapa ----------
-export function openMap() { if (!S.free || (S.mode !== 'run' && S.mode !== 'pause')) return; close(); A.cmd('hold', true); S.mode = 'map'; show(); const cv = h('canvas'), e = h('div', { id: 'map' }, cv, h('div.hd', h('b', 'Madeira'), h('span', tr(S.touch ? 'Tap a road to drive there. Two fingers zoom.' : 'Click a road to drive there. The wheel zooms.'))), h('div.bt', btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), btn('', tr('Close'), closeMap))); root.append(e); map = new IslandMap(cv, A.cmd, (x, z) => { closeMap(false); A.driveTo(x, z) }); map.el = e; A.cmd('goals') }
+export function openMap() { if (!S.free || (S.mode !== 'run' && S.mode !== 'pause')) return; close(); A.cmd('hold', true); S.mode = 'map'; show(); const cv = h('canvas'), e = h('div', { id: 'map' }, cv, h('div.hd', h('b', 'Madeira'), h('span.ptr', tr(S.touch ? 'Tap a road to drive there. Two fingers zoom.' : 'Click a road to drive there. The wheel zooms.')), tip('%s chooses the spot in the middle, %s and %s zoom.', 0, 6, 7)), h('i.aim'), h('div.bt', btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), btn('', tr('Close'), closeMap))); root.append(e); map = new IslandMap(cv, A.cmd, (x, z) => { closeMap(false); A.driveTo(x, z) }); map.el = e; A.cmd('goals') }
 export function closeMap(resume = true) { if (!map) return; map.close(); map.el.remove(); map = null; if (S.mode === 'map') { S.mode = 'run'; if (resume) A.cmd('hold', false); show() } }
 
 // ---------- quem esta visivel ----------
 export function show() {
   const m = S.mode, wait = !entered(), run = ['run', 'pause', 'map', 'result'].includes(m), vis = (e, v) => e && e.classList.toggle('off', !v); vis(menu, m === 'menu' && !wait); vis(load, m === 'boot' || m === 'load' || wait)
   document.getElementById('hud').style.visibility = run ? '' : 'hidden'; document.getElementById('names').style.visibility = run || m === 'photo' ? '' : 'hidden'; $('#extra')?.remove()
-  if (m === 'photo' || m === 'replay') root.append(h('div' + (S.look && Ob.hand.on ? '.hand' : ''), { id: 'extra' }, m === 'photo' && h('span', tr(S.look && Ob.hand.on ? S.touch ? 'Tap to place a barrier or to remove one. Drag to move.' : 'Click to place a barrier or to remove one. Q and E turn it, WASD or dragging moves the view.' : S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), S.look && Ob.hand.on && [btn('.go.alt', '⟲ Q', () => turn(1), tr('Turn the barrier')), btn('.go.alt', '⟳ E', () => turn(-1), tr('Turn the barrier')), btn('.go.alt', tr('Undo'), undo)], m === 'photo' && !S.look && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr(S.look ? 'Back to the map' : 'Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
+  if (m === 'photo' || m === 'replay') root.append(h('div' + (S.look && Ob.hand.on ? '.hand' : ''), { id: 'extra' }, m === 'photo' && tip(S.look && Ob.hand.on ? '%s places or removes a barrier, %s and %s turn it, %s undoes, %s and %s zoom. The sticks move the view.' : 'The sticks turn the view, %s and %s zoom.', ...(S.look && Ob.hand.on ? [0, 4, 5, 3, 6, 7] : [6, 7])), S.look && Ob.hand.on && h('i.aim'), m === 'photo' && h('span', tr(S.look && Ob.hand.on ? S.touch ? 'Tap to place a barrier or to remove one. Drag to move.' : 'Click to place a barrier or to remove one. Q and E turn it, WASD or dragging moves the view.' : S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), S.look && Ob.hand.on && [btn('.go.alt', '⟲ Q', () => turn(1), tr('Turn the barrier')), btn('.go.alt', '⟳ E', () => turn(-1), tr('Turn the barrier')), btn('.go.alt', tr('Undo'), undo)], m === 'photo' && !S.look && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr(S.look ? 'Back to the map' : 'Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
 }
 export const leave = () => S.look ? A.cmd('menu') : A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
-export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && (S.free || S.course))); $('#mini')?.classList.toggle('low', !!S.course); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
+export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch && !S.pad ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && (S.free || S.course))); $('#mini')?.classList.toggle('low', !!S.course); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }
 
 export function build() { // refaz tudo para o tamanho e a lingua atuais; as folhas fecham
   const ed_ = !!map?.editing; if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)

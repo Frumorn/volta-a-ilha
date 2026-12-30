@@ -6,6 +6,7 @@ import { pull, saved, flushSave } from './conta.js'
 import * as D from './draw.js'
 import * as U from './ui.js'
 import * as O from './obst.js'
+import { gp, padMode, rumble, keyOf, setup as pads } from './comando.js'
 const $ = id => document.getElementById(id), gl = $('gl'), pad = D.pad
 let M = null, prog = { net: 0, eng: 0 }, period = 16.67, probe, act = null
 
@@ -51,7 +52,7 @@ const onUi = {
   begin(d) { if (S.look) return; S.online = null; scope(d.key || 'livre'); if (d.key) startRun(d.key, S.course && S.obs?.length || 0) },
   finish(d) { if (!d.ok) return; S.online = 'wait'; const wx = d.rally ? 'real' : S.set.wx; finishRun(d, wx).then(r => { S.online = r || 'fail'; U.loadRecs(true); if (r?.better && r.mine.rank === 1 && d.g?.length > 9) sendGhost(d.key, d.g).catch(() => {}) }, () => { S.online = 'fail' }).then(U.paintOnline) },
   result(d) { S.result = d; S.mode = 'result'; U.show(); U.result() }, goals(d) { S.goals = d; if (!U.ui.map) U.goals(); else U.ui.map.fix() }, photo(d) { if (S.look && d.on) { cmd('orbit', 0, 2000); cmd('pzoom', 100); if (O.hand.on) cmd('pzoom', .65) } S.mode = d.on ? 'photo' : 'pause'; U.close(); U.show(); if (!d.on) U.paused() }, replay(d) { S.mode = d.on ? 'replay' : 'result'; U.close(); U.show(); if (!d.on) U.result() },
-  flash(d) { let b = d.b || ''; if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
+  flash(d) { let b = d.b || ''; if (S.pad && /polegar|left thumb/.test(b)) b = tr('%s accelerates, %s brakes and %s is the handbrake.', keyOf('gas'), keyOf('brake'), keyOf('hand')); else if (!S.touch && /polegar|left thumb/.test(b)) b = tr('Arrows or WASD to drive, space for the handbrake.'); D.flash(d.a, b, d.t ?? 1.2) }, place(d) { D.showPlace(d.a, d.b) }
 }
 const names = new Map()
 const hooks = {
@@ -62,7 +63,7 @@ const hooks = {
     let s = 92; do x.font = `700 ${s}px BC`; while (x.measureText(t).width > c.width - 24 && (s -= 4) > 16); x.fillText(t, c.width / 2, 68); return c
   },
   onEvent(t, a, b, x, y) {
-    if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) try { navigator.vibrate?.(Math.min(400, x)) } catch {} } else if (t === 4) saved(a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
+    if (t === 0) { const f = onUi[a]; if (f) f(JSON.parse(b)) } else if (t === 1) speak(a, b, x); else if (t === 2) hush(); else if (t === 3) { if (x > 0) pad.buzz(Math.min(400, x)) } else if (t === 4) saved(a); else if (t === 5) a.startsWith('ERRO') ? console.error(a) : console.info(a); else if (t === 6) awake(!!x)
   },
   onFloats(w, a, b) { if (w === 0) D.mini.roads(a); else if (w === 1) U.ui.map?.data(a, b); else if (w === 3) { if (asked.length) { line = a; return } S.route = D.routePath(a); D.mini.k = ''; U.ui.map?.fix() } else if (w === 4) O.heights(a); else label(a) }
 }
@@ -77,7 +78,7 @@ function label(a) {
 let odd = false, peersOn = false, lastT = 0
 function frame() {
   requestAnimationFrame(frame); if (M._webSkip() > 1 && (odd = !odd)) return; const t = performance.now(), m = S.mode
-  if (m === 'run') { pads(); input() } else if (padsOn) pads()
+  if (m === 'run') input()
   const v = S.hud, driving = N.scope !== '-', live = driving && m !== 'menu' && m !== 'load' && m !== 'boot'
   if (live && N.peers.size) { const P = poses(v[10], v[11], S.touch ? 6 : 12); if (P.length || peersOn) { const q = M._malloc(P.byteLength || 4); M.HEAPF32.set(P, q >> 2); M._webPeers(q, P.length); M._free(q); peersOn = P.length > 0 } } else if (peersOn) { M._webPeers(0, 0); peersOn = false; label([]) }
   if (M._webFrame(gl.width, gl.height) < 0) return
@@ -91,18 +92,11 @@ function frame() {
 // ---------- comandos ----------
 const down = new Set(); let mute = 0
 const K = (...c) => c.some(x => down.has(x)) ? 1 : 0, touchMode = v => { if (S.touch !== v) { S.touch = v; U.controls() } }
-let gp = { axis: 0, gas: 0, brake: 0, hand: 0, back: 0 }, padsOn = false, was = []
-function input() { const dir = K('ArrowRight', 'KeyD') - K('ArrowLeft', 'KeyA'), auto = pad.auto && pad.live && S.touch && !pad.brake && !pad.hand ? 1 : 0; M._webInput(gp.axis || dir || pad.steer, Math.max(K('ArrowUp', 'KeyW'), pad.gas, auto, gp.gas), Math.max(K('ArrowDown', 'KeyS'), pad.brake, gp.brake), Math.max(K('Space'), pad.hand, gp.hand), Math.max(K('KeyB'), gp.back)) }
-function pads() {
-  const g = navigator.getGamepads?.().find(q => q && q.mapping === 'standard'); if (!g) { padsOn = false; gp = { axis: 0, gas: 0, brake: 0, hand: 0, back: 0 }; return } padsOn = true; const b = i => g.buttons[i]?.value || 0, x = g.axes[0], hit = i => b(i) > .5 && !(was[i] > .5), run = S.mode === 'run'
-  gp = { axis: Math.abs(x) > .1 ? Math.sign(x) * ((Math.abs(x) - .1) / .9) ** 1.4 : b(15) - b(14), gas: b(7), brake: b(6), hand: b(0), back: b(4) }; if (run && (gp.axis || gp.gas > .1 || gp.brake > .1)) touchMode(false)
-  if (run) { if (hit(1)) cmd('recover'); if (hit(2)) cmd('cam'); if (hit(3)) U.openMap(); if (hit(9)) cmd('pause', true) }
-  else { const menu = S.mode === 'menu' && !U.ui.top; if (hit(9)) S.mode === 'pause' ? A.resume() : menu && U.start(); if (hit(1)) goBack(); if (menu && hit(4)) U.step(-1); if (menu && hit(5)) U.step(1); if (hit(0)) document.activeElement?.click?.(); const d = hit(13) || hit(15) ? 1 : hit(12) || hit(14) ? -1 : 0; if (d) focus(d) } was = g.buttons.map(q => q.value)
-}
-function focus(d) { const box = [...document.querySelectorAll('.scrim')].at(-1) || $('ui'), L = [...box.querySelectorAll('button,input')].filter(e => e.offsetParent), i = L.indexOf(document.activeElement); L[(i + d + L.length) % L.length]?.focus() }
+function input() { const dir = K('ArrowRight', 'KeyD') - K('ArrowLeft', 'KeyA'), auto = pad.auto && pad.live && S.touch && !S.pad && !pad.brake && !pad.hand ? 1 : 0; M._webInput(gp.axis || dir || pad.steer, Math.max(K('ArrowUp', 'KeyW'), pad.gas, auto, gp.gas), Math.max(K('ArrowDown', 'KeyS'), pad.brake, gp.brake), Math.max(K('Space'), pad.hand, gp.hand), Math.max(K('KeyB'), gp.back)) }
 function goBack() { if (S.mode === 'photo' || S.mode === 'replay') return U.leave(); if (!U.back() && S.mode === 'run') cmd('pause', true) }
 const DRIVE = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyB'])
 addEventListener('keydown', e => {
+  if (!e.target.matches?.('input')) padMode(false)
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.ctrlKey || e.metaKey || e.altKey) { if (e.code === 'Escape') goBack(); return } const c = e.code, run = S.mode === 'run'
   if (S.look && O.hand.on && S.mode === 'photo') { if (c === 'KeyQ' || c === 'KeyE') return U.turn(c === 'KeyQ' ? 1 : -1); if (c === 'KeyZ') return U.undo(); if (DRIVE.has(c)) { e.preventDefault(); down.add(c); return } }
   if (run && DRIVE.has(c)) { e.preventDefault(); down.add(c); if (!e.repeat) touchMode(false); return } if (e.repeat) return
@@ -111,9 +105,10 @@ addEventListener('keydown', e => {
   else if (c === 'Escape' || (c === 'Tab' && U.ui.map)) { e.preventDefault(); goBack() } else if (c === 'KeyP' && S.mode === 'pause') A.resume()
 })
 addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => down.clear()); addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault() })
-addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touchMode(true); sound() }, true)
+addEventListener('pointerdown', e => { padMode(false); if (e.pointerType === 'touch') touchMode(true); sound() }, true)
 for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) $('pad').addEventListener(t, e => { e.preventDefault(); if (t === 'pointerdown') $('pad').setPointerCapture(e.pointerId); pad.event(e) })
-pad.buzz = n => { try { navigator.vibrate?.(n) } catch {} }
+pad.buzz = n => { if (S.pad) return rumble(n); try { navigator.vibrate?.(n) } catch {} }
+pads({ cmd, A, sound, back: goBack, slide(x, y) { slide[0] += x; slide[1] += y } })
 // a ilha do menu e o modo foto: arrastar, tocar, dois dedos ou a roda do rato
 // no menu, um dedo ou o botao esquerdo desloca a ilha; dois dedos deslocam, rodam e aproximam; o botao direito roda
 const F = new Map(); let moved = 0, side = false
