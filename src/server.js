@@ -53,7 +53,7 @@ export default {
       }
       if (u.pathname === '/api/etapas') {
         if (req.method === 'GET') return out(TOKEN.test(who) ? await as(who, 'myStages') : await board.stages(''))
-        if (req.method === 'POST') { const text = await req.text(); if (text.length > 32000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar)) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
+        if (req.method === 'POST') { const text = await req.text(); if (text.length > 32000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar), b.todos === 1) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
         if (req.method === 'DELETE' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.wipeStage(u.searchParams.get('id') || ''))
       }
       if (req.method === 'POST' && (u.pathname === '/api/start' || u.pathname === '/api/finish')) {
@@ -180,7 +180,7 @@ export class Board extends DurableObject {
   metres(key) { return Object.hasOwn(STAGES, key) ? STAGES[key] : OWN.test(key) ? this.one('SELECT len FROM stages WHERE id = ?', ownId(key))?.len || 0 : 0 }
   stages(uid) {
     const L = this.sql.exec('SELECT * FROM (SELECT * FROM stages ORDER BY at DESC LIMIT 100) UNION SELECT * FROM (SELECT * FROM stages WHERE uid = ? ORDER BY at DESC LIMIT 100)', uid).toArray().sort((a, b) => b.at - a.at)
-    return { list: L.map(s => ({ id: s.id, n: s.name, p: JSON.parse(s.pts), o: JSON.parse(s.obs), len: s.len, by: s.by, mine: s.uid === uid ? 1 : 0, best: ['-c', '-c-inv'].map(k => { const r = this.top(s.id + k, uid, 1)[0]; return r ? [r.name, r.t] : null }) })) }
+    return { list: L.map(s => ({ id: s.id, n: s.name, p: JSON.parse(s.pts), o: JSON.parse(s.obs), len: s.len, by: s.by, mine: s.uid === uid ? 1 : 0, ...s.uid === uid && { outros: this.others(s.id, uid) }, best: ['-c', '-c-inv'].map(k => { const r = this.top(s.id + k, uid, 1)[0]; return r ? [r.name, r.t] : null }) })) }
   }
   myStages(uid) { return this.stages(uid) }
   async makeStage(uid, b) {
@@ -192,11 +192,13 @@ export class Board extends DurableObject {
     const pts = JSON.stringify(P), id = 'c-' + (await digest(pts + (O.length ? obs : ''))).slice(0, 10), old = this.one('SELECT id, name, uid FROM stages WHERE id = ?', id), was = typeof b.de === 'string' && b.de !== id ? this.one('SELECT uid FROM stages WHERE id = ?', b.de) : null
     if (old && b.de === id && old.uid === uid) { this.sql.exec('UPDATE stages SET name = ? WHERE id = ?', name, id); this.own = null; return { id, n: name, p: P } } if (old) return { id, n: old.name, p: P, old: 1 }
     if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages(id, name, pts, len, uid, by, at, obs) VALUES(?, ?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, this.nameFor(uid, b.autor).name, Date.now(), obs); this.own = null; const r = { id, n: name, p: P }
-    if (was?.uid === uid && this.dropStage(uid, b.de).erro) r.ficou = 1; return r // quem edita a sua troca-a pela nova; se outros ja la tem tempos, ficam as duas
+    if (was?.uid === uid && this.dropStage(uid, b.de).erro) r.ficou = this.others(b.de, uid); return r // quem edita a sua troca-a pela nova; se outros ja la tem tempos, ficam as duas e a pagina pergunta se apaga a antiga
   }
-  /** So quem a fez, e so enquanto mais ninguem la tiver tempo. */
-  dropStage(uid, id) {
-    const s = this.one('SELECT uid FROM stages WHERE id = ?', id); if (!s || s.uid !== uid) return { erro: 'pedido' }; const K = [id + '-c', id + '-c-inv']; if (this.one('SELECT 1 FROM times WHERE key IN (?, ?) AND uid <> ? LIMIT 1', ...K, uid)) return { erro: 'usada' }; this.wipeStage(id); return { ok: true }
+  /** Quantos outros jogadores tem tempos na etapa, em qualquer sentido. */
+  others(id, uid) { return this.one('SELECT count(DISTINCT uid) n FROM times WHERE key IN (?, ?) AND uid <> ?', id + '-c', id + '-c-inv', uid).n }
+  /** So quem a fez. Se outros la tiverem tempos, so com all: a pagina so o pede depois de avisar que tambem se apagam. */
+  dropStage(uid, id, all) {
+    const s = this.one('SELECT uid FROM stages WHERE id = ?', id); if (!s || s.uid !== uid) return { erro: 'pedido' }; if (!all && this.others(id, uid)) return { erro: 'usada' }; this.wipeStage(id); return { ok: true }
   }
   wipeStage(id) { this.own = null; const K = [id + '-c', id + '-c-inv']; for (const t of ['times', 'ghosts', 'runs']) this.sql.exec(`DELETE FROM ${t} WHERE key IN (?, ?)`, ...K); return { apagadas: this.sql.exec('DELETE FROM stages WHERE id = ?', id).rowsWritten } }
 
