@@ -29,7 +29,7 @@ const giveup = () => ask('Give up this rally?', 'The times of this rally are los
 export function paused() {
   const d = S.pause, f = d.free; open('pause', 760, b => {
     b.append(title('Paused'), h('p', d.sub || ''), row(btn('.go', tr('Go on'), A.resume), btn('.go.alt', tr(f ? 'Island map' : 'Restart stage'), () => f ? openMap() : (close(), A.cmd('again'))), btn('.go.alt', tr(d.rally ? 'Leave, keep rally' : 'Main menu'), () => { close(); A.cmd('menu') })))
-    const r = row(f && btn('.sm', tr('Goals'), () => A.cmd('goals')), btn('.sm', `${tr('Players')} (${N.peers.size + (N.on ? 1 : 0)})`, players), btn('.sm', tr('Photo mode'), () => { close(); A.cmd('photo', 1) }), btn('.sm', tr('Report this place'), () => A.snap(true))); r.style.marginTop = '.8rem'; b.append(r)
+    const r = row(f && btn('.sm', tr('Goals'), () => A.cmd('goals')), btn('.sm', `${tr('Players')} (${N.peers.size + (N.on ? 1 : 0)})`, players), btn('.sm', tr('Profile'), myProfile), btn('.sm', tr('Photo mode'), () => { close(); A.cmd('photo', 1) }), btn('.sm', tr('Report this place'), () => A.snap(true))); r.style.marginTop = '.8rem'; b.append(r)
     if (d.rally) b.append(btn('.go.alt.quiet', tr('Give up this rally'), giveup)); b.append(head('Settings')); options(b)
   }, A.resume)
 }
@@ -51,10 +51,17 @@ const wrap = rows => h('table', h('tbody', rows)), board = (L, n = 50) => wrap(L
 function players() {
   open('players', 620, b => {
     b.append(title('Players')); const st = !N.on ? tr('Times need an Internet connection.') : N.room ? tr('You are in the private room "%s". Only people with the link get in.', N.room) : tr('You are on the open island. Everybody meets here.'); b.append(h('p', st))
-    const L = [...N.peers.values()]; b.append(h('div.pl', h('span', `${N.name} (${tr('you')})`), btn('.sm', tr('Change name'), rename)), h('div.pl', h('span', C.user ? tr('Account: %s', C.user) : tr('Account')), h('small', C.user ? '' : tr('Play on several computers')), accBtn('.sm')))
+    const L = [...N.peers.values()]; if (N.on) b.append(h('div.pl', h('span', `${N.name} (${tr('you')})`)))
     for (const p of L) { const s = p.scope === '-' ? tr('in the menu') : p.scope === 'livre' ? tr('free drive') : stageName(p.scope); b.append(h('div.pl', h('span', p.name), h('small', s), p.scope === 'livre' && p.x && S.ready && btn('.sm', tr('Go there'), () => { close(); if (map) closeMap(); A.driveTo(p.x, p.z) }))) }
     if (!L.length && N.on) b.append(h('p', { style: 'margin:1rem 0' }, tr('Nobody else is here yet. Send the link to a friend.')))
     const r = row(btn('.go', tr('Copy link'), async () => { const u = roomLink(N.room); try { await navigator.clipboard.writeText(u); toast(tr('Link copied')) } catch { prompt(tr('Copy link'), u) } }), btn('.go.alt', tr(N.room ? 'Back to the open island' : 'Private room'), () => { setRoom(N.room ? '' : Math.random().toString(36).slice(2, 8)); setTimeout(players, 700) }), btn('.go.alt', tr('Close'), () => pop())); r.style.marginTop = '1.2rem'; b.append(r)
+  })
+}
+/** O nome e a conta de quem joga, a parte da lista de jogadores. */
+function myProfile() {
+  open('profile', 520, b => {
+    b.append(title('Profile'), h('div.pl', h('span', N.name || '…'), h('small', tr('Your name')), btn('.sm', tr('Change name'), rename)), h('div.pl', h('span', C.user || tr('No account')), h('small', C.user ? tr('Account') : tr('Play on several computers')), accBtn('.sm')))
+    const g = btn('.go', tr('Close'), () => pop()); g.style.marginTop = '1.2rem'; b.append(g)
   })
 }
 // ---------- etapas dos jogadores ----------
@@ -99,7 +106,7 @@ function account(view) {
   const now = (k, l) => field(k, l, { type: 'password', autocomplete: 'current-password' }), fresh = l => [field('pass', l, { type: 'password', autocomplete: 'new-password', minLength: 8 }), field('again', 'Repeat the password', { type: 'password', autocomplete: 'new-password' })]
   /** Mostra o codigo de recuperacao; so se sai pelo botao. */
   const code = (c, next) => { const o = stack.find(o => o.kind === 'conta'); o.back = () => {}; o.s.querySelector('.sheet>div:last-child').replaceChildren(title('Keep this code'), para('It is the only way to get the account back if you forget the password. It is shown only once.'), h('p.code', c), row(btn('.go.alt', tr('Copy'), async () => { try { await navigator.clipboard.writeText(c); toast(tr('Code copied')) } catch {} }), btn('.go', tr('I have kept it'), next))) }
-  const done = () => { close('conta'); accLine(); if (stack.some(o => o.kind === 'players')) players() }
+  const done = () => { close('conta'); accLine(); if (stack.some(o => o.kind === 'profile')) { close('profile'); myProfile() } who() }
   if (view === 'conta') open('conta', 460, b => { const e = h('p.err'); b.append(h('h2', tr('Account: %s', C.user)), para('Your times, history, settings and progress go with you to any computer where you sign in.'), h('div.col', btn('.go.alt', tr('Change password'), () => account('mudar')), btn('.go.alt', tr('Sign out'), async ev => { const s = ev.currentTarget; s.disabled = true; try { await logout() } catch (x) { s.disabled = false; e.textContent = why(x) } }), btn('.go', tr('Close'), () => close('conta'))), e) })
   else if (view === 'criar') form('Create account', 'Create account', [para('The times you already have in this browser stay in the account.'), user(), fresh('Password (8 characters or more)')], [['I already have an account', 'entrar']], async () => code(await register(F.user.value, F.pass.value, N.name || F.user.value), done))
   else if (view === 'recuperar') form('Forgot the password', 'Change password', [para('Use the recovery code you were given when you created the account.'), user(), field('code', 'Recovery code', { autocomplete: 'off', maxLength: 24 }), fresh('New password (8 characters or more)')], [['Go back', 'entrar']], async () => code(await login(F.user.value, F.pass.value, false, F.code.value), finishLogin))
@@ -124,7 +131,7 @@ function past() {
     }, () => d.replaceChildren(para('Times need an Internet connection.')))
   })
 }
-const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), f = h('form', { onsubmit(e) { e.preventDefault(); if (i.value.trim()) { join(i.value); pop(); close('players'); players(); who() } } }, title('Your name'), i, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
+const rename = () => open('rename', 420, b => { const i = h('input.field', { value: N.name, maxLength: 16, autocomplete: 'nickname' }), f = h('form', { onsubmit(e) { e.preventDefault(); if (i.value.trim()) { join(i.value); pop(); close('profile'); myProfile(); who() } } }, title('Your name'), i, h('button.go', { style: 'margin-top:1rem' }, tr('Save'))); b.append(f); i.focus() })
 const stageName = k => { if (k === 'rally') return tr('Full rally'); const inv = k.endsWith('-inv') ? ', ' + tr('Reversed').toLowerCase() : ''; if (k.startsWith('c-')) return (S.ownNames?.[k.slice(0, 12)] || ownL.find(s => s.id === k.slice(0, 12))?.n || tr('A player\'s stage')) + inv; const [id, len] = k.split('-'); return S.init.info?.[id] ? S.init.info[id].name + (len === 'short' ? ', 3 km' : '') + inv : '' }
 const keyNow = () => { const s = S.state.sel; return s + (S.set.len === 'short' && s !== 'funchal' ? '-short' : '-full') + (S.set.rev === '1' ? '-inv' : '') }
 function online(key = keyNow()) {
@@ -191,7 +198,7 @@ function rally(b, p, st) {
   const r = st.rally; b.append(h('p', { style: 'line-height:1.35' }, r.text), h('div.sss', Array.from({ length: 15 }, (_, i) => h('i' + (r.on && i < r.at ? '.d' : '') + (i === r.at ? '.n' : ''), i + 1))), N.on && h('button.rec', { onclick: () => online('rally'), type: 'button' })); paintRec(); loadRecs()
   p.append(btn('.go', r.on ? tr('Go on with SS%s', r.at + 1) : tr('Start the rally'), () => A.begin('rally'))); if (r.on) p.append(btn('.quiet', tr('Give up this rally'), giveup))
 }
-export function who() { const e = menu?.querySelector('.who'); if (!e) return; e.querySelector('.dot').className = 'dot' + (N.on ? ' on' : ''); e.querySelector('span').textContent = N.on ? `${N.name || '…'}, ${N.peers.size + 1} online` : tr('Offline') }
+export function who() { const e = menu?.querySelector('.who:not(.me_)'); if (!e) return; e.querySelector('.dot').className = 'dot' + (N.on ? ' on' : ''); e.querySelector('span').textContent = N.on ? `${N.peers.size + 1} online` : tr('Offline'); menu.querySelector('.me_').textContent = N.name || tr('Profile') }
 export const step = d => { A.set('car', (+S.set.car + d + 10) % 10); refresh() }, start = () => A.begin({ stage: 'go', rally: 'rally' }[S.set.mode] || 'free')
 export function tick() { const v = S.hud; if (tagEl) { tagEl.classList.toggle('off', !S.tag || stack.length > 0); if (S.tag) { if (tagEl.textContent !== S.tag) tagEl.textContent = S.tag; tagEl.style.transform = `translate(${v[1] * S.u}px,${v[2] * S.u}px) translate(-50%,calc(-100% - 2rem))` } } if (load && !load.classList.contains('off')) loadTick() }
 
@@ -231,7 +238,7 @@ export function build() { // refaz tudo para o tamanho e a lingua atuais; as fol
   const ed_ = !!map?.editing; if (map) closeMap(); const nb = nameBox, act = document.activeElement, keepS = stack.filter(o => o.kind === 'conta'); stack.length = 0; stack.push(...keepS); root.replaceChildren(); if (nb) root.append(nb)
   turnEl = h('div', { id: 'turn', onpointerdown(e) { this.setPointerCapture(e.pointerId) }, onpointermove(e) { if (e.buttons) A.cmd('turn', e.movementX / S.u) } }); tagEl = h('div.off', { id: 'tag' })
   const cars = h('div.cars', Array.from({ length: 10 }, (_, i) => { const b = btn('', '', () => { A.set('car', i); refresh() }); b.setAttribute('aria-label', 'Carro ' + (i + 1)); const e = h('i'); e.style.backgroundImage = `url(/app/${man.cars})`; b.append(e); return b }))
-  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
+  menu = h('div', { id: 'menu' }, h('div.side', h('div.brand.c8', 'Volta à Ilha', h('div.band')), h('div.tabs'), h('div.hold', { style: 'display:flex;flex-direction:column;min-height:0;flex:1' })), h('div.right', h('div.tools', h('button.who.me_', { onclick: myProfile, type: 'button', title: tr('Profile') }), h('button.who', { onclick: players, type: 'button', title: tr('Players') }, h('i.dot'), h('span')), document.fullscreenEnabled && icon(D.full, 'Full screen', A.fullscreen), icon(D.set, 'Settings', settings), icon(D.flag, 'Goals', () => A.cmd('goals')), icon(D.hist, 'History', past), icon(D.info, 'About', about)),
     h('div', h('div.ghead', h('div', h('span.c8', tr('Choose a car')), btn('', tr('Tune'), tune)), turnEl), cars, h('div.osm', tr('Map © OpenStreetMap contributors')))), tagEl)
   const keys = h('div', { id: 'keys' }, icon(D.flag, 'Goals', () => { A.cmd('hold', true); A.cmd('goals') }), icon(D.back, 'Back on the road', () => A.cmd('recover')), icon(D.cam, 'Change the camera', () => A.cmd('cam')), icon(D.map, 'Island map', openMap), icon(D.pause, 'Pause', () => A.cmd('pause', true))); keys.children[0].classList.add('fr'); keys.children[3].classList.add('fr')
   root.append(menu, h('canvas', { id: 'mini', onclick: openMap, title: tr('Island map') }), keys); buildLoad(); root.append(h('div', { id: 'turnit' }, tr('Turn your phone sideways'))); root.append(...keepS.map(o => o.s)); if (act?.matches?.('input') && root.contains(act)) act.focus(); sizes(cars); refresh(); show(); if (ed_ && draft) editor()
